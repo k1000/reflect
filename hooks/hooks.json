@@ -1,0 +1,12 @@
+{
+  "description": "Reflection system hooks for session analysis",
+  "hooks": {
+    "SessionEnd": [
+      {
+        "type": "command",
+        "command": "bash ${CLAUDE_PLUGIN_ROOT}/hooks/session-end.sh",
+        "timeout": 30
+      }
+    ]
+  }
+}

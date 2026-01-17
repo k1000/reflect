@@ -1,0 +1,12 @@
+{
+  "name": "reflect",
+  "version": "1.0.0",
+  "description": "Automatic reflection and improvement suggestions for Claude Code sessions",
+  "author": {
+    "name": "Kamil"
+  },
+  "license": "MIT",
+  "keywords": ["reflection", "learning", "automation", "hooks", "self-improvement"],
+  "hooks": "./hooks/hooks.json",
+  "commands": "./commands"
+}
