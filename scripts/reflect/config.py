@@ -2,7 +2,6 @@ import os
 from pathlib import Path
 
 VERSION = "1.0.0"
-DEFAULT_PORT = 9823
 
 # Paths
 DATA_DIR = Path.home() / ".claude" / "data"

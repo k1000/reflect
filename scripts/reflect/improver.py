@@ -89,9 +89,13 @@ def apply_improvement(conn: sqlite3.Connection, improvement_id: int) -> tuple:
 
 def export_improvement(conn: sqlite3.Connection, improvement_id: int) -> tuple:
     """
-    Export improvement to a markdown file in the project directory.
+    Export improvement to /reflections directory with dated filename.
+    Format: YYYY-MM-DD_[aut,doc,proc]_title.md
     Returns (success: bool, message: str, filepath: str)
     """
+    from datetime import datetime
+    import re as regex
+
     imp = get_improvement(conn, improvement_id)
     if not imp:
         return False, "Improvement not found", None
@@ -100,16 +104,32 @@ def export_improvement(conn: sqlite3.Connection, improvement_id: int) -> tuple:
     if not project_path:
         return False, "Project path not found", None
 
+    # Map type to short code
+    type_codes = {
+        "automation": "aut",
+        "knowledge": "doc",
+        "process": "proc",
+    }
+    type_code = type_codes.get(imp['type'], imp['type'][:3])
+
+    # Create slug from title
+    title_slug = regex.sub(r'[^a-z0-9]+', '-', imp['title'].lower()).strip('-')[:40]
+
+    # Date prefix
+    date_str = datetime.now().strftime("%Y-%m-%d")
+
+    # Build filename
+    filename = f"{date_str}_{type_code}_{title_slug}.md"
+
     # Construct file content
     content = f"# {imp['title']}\n\n"
     content += f"**Type**: {imp['type']}\n"
     content += f"**Confidence**: {imp['confidence']}\n"
-    content += f"**Status**: {imp['status']}\n"
     content += f"**Target**: {imp.get('target_type')} → {imp.get('target_path')}\n\n"
-    
+
     if imp.get('description'):
         content += f"## Description\n{imp['description']}\n\n"
-        
+
     if imp.get('rationale'):
         content += f"## Rationale\n{imp['rationale']}\n\n"
 
@@ -117,14 +137,15 @@ def export_improvement(conn: sqlite3.Connection, improvement_id: int) -> tuple:
     content += imp['content']
     content += "\n```\n"
 
-    filename = f"improvement-{improvement_id}.md"
-    filepath = Path(project_path) / filename
+    # Export to /reflections directory
+    reflections_dir = Path(project_path) / "reflections"
+    filepath = reflections_dir / filename
 
     try:
-        # Check if project path exists
         if not Path(project_path).exists():
-             return False, f"Project path does not exist: {project_path}", None
-             
+            return False, f"Project path does not exist: {project_path}", None
+
+        reflections_dir.mkdir(parents=True, exist_ok=True)
         filepath.write_text(content)
         return True, "Exported successfully", str(filepath)
     except Exception as e:

@@ -81,6 +81,25 @@ Open `http://localhost:9823` to review improvements:
 
 ## Philosophy & Architecture
 
+### Agent Architecture
+
+Reflect uses a **classifier + specialist** pattern for analysis:
+
+1. **Classifier** (thick agent): Reads full session context, identifies improvement opportunities, creates draft recommendations with category assignments
+2. **Specialists** (thin agents): Receive drafts + session context, refine into actionable improvements
+
+```
+Session Data ──▶ Classifier ──▶ Drafts ──▶ ┬── Process Specialist
+                                           ├── Automation Specialist
+                                           └── Knowledge Specialist
+```
+
+Each specialist receives:
+- Draft recommendation (title, summary, evidence, suggested content)
+- Session context (project path, session ID)
+
+This allows specialists to generate accurate file paths and project-specific improvements.
+
 ### Session Lifecycle
 
 ```

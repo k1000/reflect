@@ -1,8 +1,9 @@
-"""Session analyzer with support for specialized agents."""
+"""Session analyzer with classifier + specialist architecture."""
 
 import json
 import subprocess
 import re
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from .utils import log_message
 from .config import (
@@ -10,63 +11,19 @@ from .config import (
     AGENT_TIMEOUT_CLASSIFY,
     AGENT_TIMEOUT_SPECIALIST,
 )
-from .agents import (
-    CLASSIFIER_PROMPT,
-    parse_classification,
-    PROCESS_PROMPT,
-    AUTOMATION_PROMPT,
-    KNOWLEDGE_PROMPT,
-)
 
-# Legacy single prompt for fallback
-LEGACY_PROMPT = """Analyze this Claude Code session and identify improvements.
+# Load agent prompts from .claude/agents/*.md files
+_AGENTS_DIR = Path(__file__).parents[2] / ".claude" / "agents"
 
-Session ID: {session_id}
-Project: {project_path}
-Tools used: {tools_json}
-Messages: {message_count}
-Tool calls: {tool_count}
 
-Classify improvements as:
-- process: agentic AI behavior (skills, commands, agent scripts, instructions)
-- automation: non-agentic user tooling (user scripts, git hooks)
-- knowledge: documentation (READMEs only)
-
-For each improvement, choose the most specific target_type:
-
-PROCESS (agentic):
-- module → <project>/<module>/AGENTS.md (module-specific rules)
-- project_skill → <project>/.claude/skills/*.md (behavior pattern)
-- project_command → <project>/.claude/commands/*.md (user-invoked workflow)
-- agent_script → <project>/scripts/* (agent helper)
-- project_agents → <project>/AGENTS.md (project-wide rules, LAST RESORT)
-
-KNOWLEDGE (documentation):
-- module_readme → <project>/<module>/README.md (module details)
-- project_readme → <project>/README.md (architecture)
-
-AUTOMATION (non-agentic):
-- user_script → <project>/scripts/* (user tooling)
-- hook → <project>/.git/hooks/* (git hook)
-
-Output JSON only:
-{{"improvements": [
-  {{"type": "...", "title": "...", "description": "...", "confidence": "high|medium|low",
-    "target_type": "...", "target_path": "...", "content": "...", "rationale": "..."}}
-]}}
-"""
+def _load_agent_prompt(name: str) -> str:
+    """Load agent prompt from .claude/agents/reflect-{name}.md"""
+    path = _AGENTS_DIR / f"reflect-{name}.md"
+    return path.read_text()
 
 
 def _run_claude_prompt(prompt: str, timeout: int = 120) -> dict:
-    """Execute a single Claude CLI call and parse JSON response.
-
-    Args:
-        prompt: The prompt to send to Claude
-        timeout: Timeout in seconds
-
-    Returns:
-        Parsed JSON dict or empty dict on error
-    """
+    """Execute a single Claude CLI call and parse JSON response."""
     try:
         result = subprocess.run(
             ["claude", "-p", prompt, "--output-format", "json"],
@@ -107,16 +64,16 @@ def _run_claude_prompt(prompt: str, timeout: int = 120) -> dict:
         return {}
 
 
-def _classify_session(session: dict) -> dict:
-    """Run classifier to determine which specialist agents are needed.
+def _analyze_session(session: dict) -> list:
+    """Run classifier to analyze session and create draft recommendations.
 
-    Args:
-        session: Session data dict
+    The classifier is the "thick" agent that reads the full session and
+    creates draft recommendations with category assignments.
 
     Returns:
-        Dict with has_process, has_automation, has_knowledge booleans
+        List of draft dicts with category, title, summary, evidence, suggested_content
     """
-    prompt = CLASSIFIER_PROMPT.format(
+    prompt = _load_agent_prompt("classifier").format(
         session_id=session.get("id", "unknown"),
         project_path=session.get("project_path", "unknown"),
         tools_json=session.get("tools_used", "[]"),
@@ -125,48 +82,87 @@ def _classify_session(session: dict) -> dict:
     )
 
     result = _run_claude_prompt(prompt, timeout=AGENT_TIMEOUT_CLASSIFY)
-    if not result:
-        # On classifier failure, return all false (skip specialists)
-        return {
-            "has_process": False,
-            "has_automation": False,
-            "has_knowledge": False,
-            "summary": "",
-        }
-
-    return parse_classification(json.dumps(result))
+    return result.get("drafts", [])
 
 
-def _run_specialist_agent(agent_type: str, session_summary: str) -> list:
-    """Run a specialized agent and return its improvements.
+def _refine_draft(draft: dict, session_context: dict) -> dict:
+    """Run specialist agent to refine a single draft recommendation.
 
     Args:
-        agent_type: One of "process", "automation", "knowledge"
-        session_summary: Formatted session context string
+        draft: Draft dict with category, title, summary, evidence, suggested_content
+        session_context: Context from session (project_path, session_id)
 
     Returns:
-        List of improvement dicts
+        Refined improvement dict or empty dict on failure
     """
-    prompts = {
-        "process": PROCESS_PROMPT,
-        "automation": AUTOMATION_PROMPT,
-        "knowledge": KNOWLEDGE_PROMPT,
+    category = draft.get("category", "")
+
+    # Map category to specialist agent
+    agent_map = {
+        "process": "process",
+        "automation": "automation",
+        "knowledge": "knowledge",
     }
 
-    prompt = prompts[agent_type].format(session_summary=session_summary)
+    agent_type = agent_map.get(category)
+    if not agent_type:
+        log_message(f"Unknown category: {category}")
+        return {}
+
+    prompt = _load_agent_prompt(agent_type).format(
+        draft_json=json.dumps(draft, indent=2),
+        project_path=session_context.get("project_path", "unknown"),
+        session_id=session_context.get("session_id", "unknown"),
+    )
     result = _run_claude_prompt(prompt, timeout=AGENT_TIMEOUT_SPECIALIST)
-    return result.get("improvements", [])
+
+    # Specialist returns a single improvement (not a list)
+    if result and "type" in result:
+        return result
+    return {}
+
+
+# Legacy single prompt for fallback
+LEGACY_PROMPT = """Analyze this Claude Code session and identify improvements.
+
+Session ID: {session_id}
+Project: {project_path}
+Tools used: {tools_json}
+Messages: {message_count}
+Tool calls: {tool_count}
+
+Classify improvements as:
+- process: agentic AI behavior (skills, commands, agent scripts, instructions)
+- automation: non-agentic user tooling (user scripts, git hooks)
+- knowledge: documentation (READMEs only)
+
+For each improvement, choose the most specific target_type:
+
+PROCESS (agentic):
+- module → <project>/<module>/AGENTS.md (module-specific rules)
+- project_skill → <project>/.claude/skills/*.md (behavior pattern)
+- project_command → <project>/.claude/commands/*.md (user-invoked workflow)
+- agent_script → <project>/scripts/* (agent helper)
+- project_agents → <project>/AGENTS.md (project-wide rules, LAST RESORT)
+
+KNOWLEDGE (documentation):
+- module_readme → <project>/<module>/README.md (module details)
+- project_readme → <project>/README.md (architecture)
+
+AUTOMATION (non-agentic):
+- user_script → <project>/scripts/* (user tooling)
+- hook → <project>/.git/hooks/* (git hook)
+
+Output JSON only:
+{{"improvements": [
+  {{"type": "...", "title": "...", "description": "...", "confidence": "high|medium|low",
+    "target_type": "...", "target_path": "...", "content": "...", "rationale": "..."}}
+]}}
+"""
 
 
 def _run_legacy_reflect(session: dict) -> dict:
-    """Legacy single-prompt reflection (original implementation).
-
-    Args:
-        session: Session data dict
-
-    Returns:
-        Dict with "improvements" list
-    """
+    """Legacy single-prompt reflection."""
     prompt = LEGACY_PROMPT.format(
         session_id=session.get("id", "unknown"),
         project_path=session.get("project_path", "unknown"),
@@ -189,15 +185,17 @@ def run_claude_reflect(
 ) -> dict:
     """Run reflection analysis on a session.
 
+    Architecture:
+    1. Classifier (thick agent) analyzes session → creates draft recommendations
+    2. Each draft is sent to appropriate specialist for refinement
+    3. Specialists run in parallel, each submits refined improvement via callback
+
     Args:
         session: Session data dict with id, project_path, tools_used, etc.
-        use_specialists: If True, use multi-agent approach.
+        use_specialists: If True, use classifier+specialist approach.
                         If False, use legacy single prompt.
-                        If None, use config default (USE_SPECIALIST_AGENTS).
-        conn: Database connection (optional, for direct insertion).
-        on_improvement: Callback function(conn, improvement, session) called for each
-                       improvement found. If provided, improvements are submitted
-                       individually rather than collected.
+        conn: Database connection (for direct insertion).
+        on_improvement: Callback(conn, improvement, session) for each improvement.
 
     Returns:
         Dict with "improvements" list (empty if on_improvement callback is used)
@@ -208,67 +206,44 @@ def run_claude_reflect(
     if not use_specialists:
         return _run_legacy_reflect(session)
 
-    # Phase 1: Classify session
-    classification = _classify_session(session)
+    # Phase 1: Classifier analyzes session and creates drafts
+    log_message(f"Session {session.get('id')}: Running classifier...")
+    drafts = _analyze_session(session)
 
-    has_any = any(
-        [
-            classification["has_process"],
-            classification["has_automation"],
-            classification["has_knowledge"],
-        ]
-    )
-
-    if not has_any:
-        log_message(
-            f"Session {session.get('id')}: No improvements identified by classifier"
-        )
+    if not drafts:
+        log_message(f"Session {session.get('id')}: No recommendations from classifier")
         return {"improvements": []}
 
-    # Phase 2: Build session summary for specialists
-    session_summary = f"""Session ID: {session.get("id", "unknown")}
-Project: {session.get("project_path", "unknown")}
-Tools used: {session.get("tools_used", "[]")}
-Messages: {session.get("message_count", 0)}
-Tool calls: {session.get("tool_count", 0)}
-Classifier Summary: {classification["summary"]}"""
+    log_message(f"Session {session.get('id')}: {len(drafts)} drafts to refine")
 
-    # Determine which agents to run
-    agents_to_run = []
-    if classification["has_process"]:
-        agents_to_run.append("process")
-    if classification["has_automation"]:
-        agents_to_run.append("automation")
-    if classification["has_knowledge"]:
-        agents_to_run.append("knowledge")
-
-    log_message(
-        f"Session {session.get('id')}: Running specialists: {agents_to_run}"
-    )
-
-    # Phase 3: Run specialists in parallel, each submits its own improvements
+    # Phase 2: Send each draft to specialist for refinement (parallel)
     all_improvements = []
+
+    session_context = {
+        "project_path": session.get("project_path", "unknown"),
+        "session_id": session.get("id", "unknown"),
+    }
 
     with ThreadPoolExecutor(max_workers=3) as executor:
         futures = {
-            executor.submit(_run_specialist_agent, agent, session_summary): agent
-            for agent in agents_to_run
+            executor.submit(_refine_draft, draft, session_context): draft
+            for draft in drafts
         }
 
         for future in as_completed(futures):
-            agent_type = futures[future]
+            draft = futures[future]
             try:
-                improvements = future.result()
-                log_message(f"  {agent_type}: {len(improvements)} improvements")
+                improvement = future.result()
+                if improvement:
+                    log_message(f"  Refined: {improvement.get('title', 'untitled')} ({draft.get('category')})")
 
-                # Each specialist submits its own improvements
-                if on_improvement and conn:
-                    for imp in improvements:
-                        on_improvement(conn, imp, session)
-                else:
-                    all_improvements.extend(improvements)
+                    # Each specialist submits its own improvement
+                    if on_improvement and conn:
+                        on_improvement(conn, improvement, session)
+                    else:
+                        all_improvements.append(improvement)
 
             except Exception as e:
-                log_message(f"  {agent_type} failed: {e}")
+                log_message(f"  Refine failed for '{draft.get('title', 'unknown')}': {e}")
 
     return {"improvements": all_improvements}

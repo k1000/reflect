@@ -3,9 +3,8 @@ import sys
 import json
 import subprocess
 from pathlib import Path
-from http.server import HTTPServer
 
-from .config import VERSION, DEFAULT_PORT, DB_PATH, DATA_DIR
+from .config import VERSION, DB_PATH, DATA_DIR
 from .database import (
     init_db, get_connection, get_or_create_project,
     insert_session, get_unreflected_sessions, mark_session_reflected,
@@ -16,7 +15,6 @@ from .parser import parse_transcript
 from .utils import acquire_lock, release_lock, log_message, notify
 from .analyzer import run_claude_reflect
 from .improver import apply_improvement, export_improvement
-from .server import ReflectionHandler, is_port_in_use
 
 
 def cmd_install(args):
@@ -132,9 +130,10 @@ def cmd_reflect(args):
             return 0
 
         total_improvements = 0
+        exported_files = []
 
         def on_improvement(conn, imp, session):
-            """Callback: each specialist submits its own improvements."""
+            """Callback: insert and auto-export each improvement."""
             nonlocal total_improvements
             imp_id = insert_improvement(
                 conn, imp,
@@ -144,6 +143,15 @@ def cmd_reflect(args):
             if imp_id > 0:
                 total_improvements += 1
                 print(f"  + {imp['title']} ({imp['type']})")
+                # Auto-export to project directory
+                success, _, filepath = export_improvement(conn, imp_id)
+                if success and filepath:
+                    project_path = session.get("project_path", "")
+                    if project_path:
+                        rel_path = str(Path(filepath).relative_to(project_path))
+                    else:
+                        rel_path = filepath
+                    exported_files.append(rel_path)
 
         for session in sessions:
             print(f"Analyzing session {session['id']}...")
@@ -167,12 +175,9 @@ def cmd_reflect(args):
 
         conn.close()
 
-        if total_improvements > 0:
-            url = f"http://localhost:{DEFAULT_PORT}"
-            if is_port_in_use(DEFAULT_PORT):
-                notify("Reflect", f"{total_improvements} new improvements", url)
-            else:
-                log_message(f"{total_improvements} new improvements. Run 'reflection.py serve' to review.")
+        if total_improvements > 0 and exported_files:
+            # Notify with relative path of first exported file
+            notify("Reflect", f"{total_improvements} new improvements", exported_files[0])
 
         print(f"\n{total_improvements} improvements added")
         return 0
@@ -301,30 +306,6 @@ def cmd_postpone(args):
         return 1
 
 
-def cmd_serve(args):
-    """Start web UI server."""
-    port = args.port or DEFAULT_PORT
-
-    if is_port_in_use(port):
-        print(f"Port {port} is already in use", file=sys.stderr)
-        return 1
-
-    # Ensure DB exists
-    init_db()
-
-    server = HTTPServer(("127.0.0.1", port), ReflectionHandler)
-    print(f"Reflect web UI running at http://localhost:{port}")
-    print("Press Ctrl+C to stop")
-
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\nStopping server...")
-        server.shutdown()
-
-    return 0
-
-
 def main():
     parser = argparse.ArgumentParser(
         description="Reflect - Claude Code Session Reflection System",
@@ -383,10 +364,6 @@ def main():
     p_postpone = subparsers.add_parser("postpone", help="Postpone an improvement")
     p_postpone.add_argument("id", type=int, help="Improvement ID")
 
-    # serve
-    p_serve = subparsers.add_parser("serve", help="Start web UI server")
-    p_serve.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Port (default: {DEFAULT_PORT})")
-
     args = parser.parse_args()
 
     if not args.command:
@@ -405,7 +382,6 @@ def main():
         "export": cmd_export,
         "reject": cmd_reject,
         "postpone": cmd_postpone,
-        "serve": cmd_serve,
     }
 
     return commands[args.command](args)
