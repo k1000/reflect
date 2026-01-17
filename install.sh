@@ -8,6 +8,19 @@ CLAUDE_PLUGINS_DIR="$HOME/.claude/plugins/local"
 echo "Installing $PLUGIN_NAME plugin..."
 echo ""
 
+# 0. Check dependencies
+if ! command -v claude &> /dev/null; then
+    echo "⚠️  Comparison 'claude' CLI not found."
+    echo "   Please install it first: npm install -g @anthropic-ai/claude-code"
+    echo "   (or ensure it is in your PATH)"
+    echo ""
+    read -p "Continue anyway? (y/N) " -n 1 -r
+    echo ""
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+        exit 1
+    fi
+fi
+
 # 1. Create local plugins directory
 mkdir -p "$CLAUDE_PLUGINS_DIR"
 
