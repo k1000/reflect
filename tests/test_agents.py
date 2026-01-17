@@ -108,7 +108,9 @@ class TestAnalyzerIntegration(unittest.TestCase):
             "suggested_content": "Draft content",
         }
 
-        result = _refine_draft(draft)
+        context = {"project_path": "/test", "session_id": "test-123"}
+
+        result = _refine_draft(draft, context)
 
         self.assertEqual(result["type"], "process")
         self.assertEqual(result["title"], "Refined Title")
@@ -122,7 +124,8 @@ class TestAnalyzerIntegration(unittest.TestCase):
         mock_prompt.return_value = {}
 
         draft = {"category": "automation", "title": "Test"}
-        result = _refine_draft(draft)
+        context = {"project_path": "/test", "session_id": "test-123"}
+        result = _refine_draft(draft, context)
 
         self.assertEqual(result, {})
 
@@ -132,7 +135,8 @@ class TestAnalyzerIntegration(unittest.TestCase):
         from reflect.analyzer import _refine_draft
 
         draft = {"category": "unknown", "title": "Test"}
-        result = _refine_draft(draft)
+        context = {"project_path": "/test", "session_id": "test-123"}
+        result = _refine_draft(draft, context)
 
         self.assertEqual(result, {})
         mock_prompt.assert_not_called()
