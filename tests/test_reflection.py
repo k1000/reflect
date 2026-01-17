@@ -14,8 +14,11 @@ from pathlib import Path
 # Add scripts directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 
-import reflection
-
+# Import from the new package structure
+from reflect import config
+from reflect import database
+from reflect import parser
+from reflect import utils
 
 class TestTranscriptParsing(unittest.TestCase):
     """Tests for transcript parsing."""
@@ -25,7 +28,7 @@ class TestTranscriptParsing(unittest.TestCase):
 
     def test_parse_sample_transcript(self):
         """Test parsing the sample JSONL transcript."""
-        stats = reflection.parse_transcript(str(self.fixtures_dir / "sample.jsonl"))
+        stats = parser.parse_transcript(str(self.fixtures_dir / "sample.jsonl"))
 
         self.assertEqual(stats["message_count"], 2)
         self.assertEqual(stats["tool_count"], 3)
@@ -37,7 +40,7 @@ class TestTranscriptParsing(unittest.TestCase):
 
     def test_parse_nonexistent_file(self):
         """Test parsing a file that doesn't exist."""
-        stats = reflection.parse_transcript("/nonexistent/file.jsonl")
+        stats = parser.parse_transcript("/nonexistent/file.jsonl")
 
         self.assertEqual(stats["message_count"], 0)
         self.assertEqual(stats["tool_count"], 0)
@@ -49,7 +52,7 @@ class TestTranscriptParsing(unittest.TestCase):
             pass
 
         try:
-            stats = reflection.parse_transcript(f.name)
+            stats = parser.parse_transcript(f.name)
             self.assertEqual(stats["message_count"], 0)
             self.assertEqual(stats["tool_count"], 0)
         finally:
@@ -62,19 +65,19 @@ class TestDatabase(unittest.TestCase):
     def setUp(self):
         # Use temporary database
         self.temp_dir = tempfile.mkdtemp()
-        self.original_db_path = reflection.DB_PATH
-        reflection.DB_PATH = Path(self.temp_dir) / "test.db"
-        reflection.DATA_DIR = Path(self.temp_dir)
-        reflection.init_db()
+        self.original_db_path = config.DB_PATH
+        config.DB_PATH = Path(self.temp_dir) / "test.db"
+        config.DATA_DIR = Path(self.temp_dir)
+        database.init_db()
 
     def tearDown(self):
-        reflection.DB_PATH = self.original_db_path
+        config.DB_PATH = self.original_db_path
         import shutil
         shutil.rmtree(self.temp_dir)
 
     def test_init_db_creates_tables(self):
         """Test that init_db creates all required tables."""
-        conn = reflection.get_connection()
+        conn = database.get_connection()
         cursor = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )
@@ -87,21 +90,21 @@ class TestDatabase(unittest.TestCase):
 
     def test_get_or_create_project(self):
         """Test project creation and retrieval."""
-        conn = reflection.get_connection()
+        conn = database.get_connection()
 
         # Create project
-        project_id = reflection.get_or_create_project(conn, "/test/project")
+        project_id = database.get_or_create_project(conn, "/test/project")
         self.assertIsNotNone(project_id)
 
         # Get same project
-        same_id = reflection.get_or_create_project(conn, "/test/project")
+        same_id = database.get_or_create_project(conn, "/test/project")
         self.assertEqual(project_id, same_id)
 
         conn.close()
 
     def test_insert_improvement(self):
         """Test improvement insertion."""
-        conn = reflection.get_connection()
+        conn = database.get_connection()
 
         imp = {
             "type": "process",
@@ -112,11 +115,11 @@ class TestDatabase(unittest.TestCase):
             "target_path": "/test/path",
         }
 
-        imp_id = reflection.insert_improvement(conn, imp)
+        imp_id = database.insert_improvement(conn, imp)
         self.assertGreater(imp_id, 0)
 
         # Verify it was inserted
-        retrieved = reflection.get_improvement(conn, imp_id)
+        retrieved = database.get_improvement(conn, imp_id)
         self.assertEqual(retrieved["title"], "Test Improvement")
         self.assertEqual(retrieved["type"], "process")
         self.assertEqual(retrieved["status"], "pending")
@@ -125,7 +128,7 @@ class TestDatabase(unittest.TestCase):
 
     def test_duplicate_improvement_rejected(self):
         """Test that duplicate improvements are rejected."""
-        conn = reflection.get_connection()
+        conn = database.get_connection()
 
         imp = {
             "type": "automation",
@@ -136,18 +139,18 @@ class TestDatabase(unittest.TestCase):
         }
 
         # First insert succeeds
-        first_id = reflection.insert_improvement(conn, imp)
+        first_id = database.insert_improvement(conn, imp)
         self.assertGreater(first_id, 0)
 
         # Second insert returns -1 (duplicate)
-        second_id = reflection.insert_improvement(conn, imp)
+        second_id = database.insert_improvement(conn, imp)
         self.assertEqual(second_id, -1)
 
         conn.close()
 
     def test_update_improvement_status(self):
         """Test status updates."""
-        conn = reflection.get_connection()
+        conn = database.get_connection()
 
         imp = {
             "type": "knowledge",
@@ -155,16 +158,16 @@ class TestDatabase(unittest.TestCase):
             "content": "Test content",
             "confidence": "low",
         }
-        imp_id = reflection.insert_improvement(conn, imp)
+        imp_id = database.insert_improvement(conn, imp)
 
         # Update to rejected
-        success = reflection.update_improvement_status(
+        success = database.update_improvement_status(
             conn, imp_id, "rejected", "Not needed"
         )
         self.assertTrue(success)
 
         # Verify
-        retrieved = reflection.get_improvement(conn, imp_id)
+        retrieved = database.get_improvement(conn, imp_id)
         self.assertEqual(retrieved["status"], "rejected")
         self.assertEqual(retrieved["rejection_reason"], "Not needed")
         self.assertIsNotNone(retrieved["resolved_at"])
@@ -178,14 +181,14 @@ class TestPathValidation(unittest.TestCase):
     def test_valid_claude_path(self):
         """Test that paths in ~/.claude are valid."""
         home = str(Path.home())
-        valid = reflection.validate_target_path(
+        valid = utils.validate_target_path(
             f"{home}/.claude/skills/test.md"
         )
         self.assertTrue(valid)
 
     def test_valid_project_path(self):
         """Test that paths in project are valid."""
-        valid = reflection.validate_target_path(
+        valid = utils.validate_target_path(
             "/project/src/test.ts",
             project_path="/project"
         )
@@ -193,7 +196,7 @@ class TestPathValidation(unittest.TestCase):
 
     def test_invalid_path_outside_allowed(self):
         """Test that paths outside allowed locations are invalid."""
-        valid = reflection.validate_target_path(
+        valid = utils.validate_target_path(
             "/etc/passwd"
         )
         self.assertFalse(valid)
@@ -202,7 +205,7 @@ class TestPathValidation(unittest.TestCase):
         """Test that path traversal attempts are caught."""
         home = str(Path.home())
         # This resolves to outside ~/.claude
-        valid = reflection.validate_target_path(
+        valid = utils.validate_target_path(
             f"{home}/.claude/../../../etc/passwd"
         )
         self.assertFalse(valid)

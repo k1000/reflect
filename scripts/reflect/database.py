@@ -1,0 +1,223 @@
+import sqlite3
+import json
+import hashlib
+from datetime import datetime
+from pathlib import Path
+from . import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY,
+    path TEXT UNIQUE NOT NULL,
+    name TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    project_id INTEGER REFERENCES projects(id),
+    transcript_path TEXT,
+    started_at TIMESTAMP,
+    ended_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    duration_seconds INTEGER,
+    message_count INTEGER DEFAULT 0,
+    tool_count INTEGER DEFAULT 0,
+    summary TEXT,
+    tools_used TEXT,
+    reflected BOOLEAN DEFAULT FALSE
+);
+
+CREATE TABLE IF NOT EXISTS improvements (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT REFERENCES sessions(id),
+    project_id INTEGER REFERENCES projects(id),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    type TEXT NOT NULL CHECK(type IN ('automation', 'knowledge', 'process')),
+    title TEXT NOT NULL,
+    description TEXT,
+    content TEXT NOT NULL,
+    confidence TEXT CHECK(confidence IN ('high', 'medium', 'low')) NOT NULL,
+    status TEXT DEFAULT 'pending' CHECK(status IN ('pending', 'postponed', 'applied', 'rejected')),
+    target_type TEXT CHECK(target_type IN (
+        'module', 'project_agents', 'project_skill', 'project_command',
+        'agent_script', 'skill', 'command', 'global_script',
+        'module_readme', 'project_readme',
+        'user_script', 'hook'
+    )),
+    target_path TEXT,
+    rationale TEXT,
+    content_hash TEXT,
+    resolved_at TIMESTAMP,
+    rejection_reason TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_improvements_status ON improvements(status);
+CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_reflected ON sessions(reflected);
+"""
+
+# Create unique index separately (IF NOT EXISTS doesn't work well with UNIQUE)
+UNIQUE_INDEX = """
+CREATE UNIQUE INDEX IF NOT EXISTS idx_improvements_dedupe
+ON improvements(content_hash, target_path);
+"""
+
+def get_connection() -> sqlite3.Connection:
+    """Get database connection with proper settings."""
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(config.DB_PATH), timeout=config.SQLITE_TIMEOUT / 1000)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_db():
+    """Initialize database schema."""
+    conn = get_connection()
+    conn.executescript(SCHEMA)
+    try:
+        conn.executescript(UNIQUE_INDEX)
+    except sqlite3.OperationalError:
+        pass  # Index already exists
+    conn.commit()
+    conn.close()
+
+
+def get_or_create_project(conn: sqlite3.Connection, path: str) -> int:
+    """Get or create project, return project_id."""
+    path = str(Path(path).resolve())
+    name = Path(path).name
+
+    cursor = conn.execute("SELECT id FROM projects WHERE path = ?", (path,))
+    row = cursor.fetchone()
+    if row:
+        return row["id"]
+
+    cursor = conn.execute(
+        "INSERT INTO projects (path, name) VALUES (?, ?)",
+        (path, name)
+    )
+    conn.commit()
+    return cursor.lastrowid
+
+
+def insert_session(conn: sqlite3.Connection, session_id: str, project_id: int,
+                   transcript_path: str, stats: dict) -> None:
+    """Insert or update session record."""
+    conn.execute("""
+        INSERT INTO sessions (id, project_id, transcript_path, started_at, ended_at,
+                            message_count, tool_count, tools_used)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            transcript_path = excluded.transcript_path,
+            message_count = excluded.message_count,
+            tool_count = excluded.tool_count,
+            tools_used = excluded.tools_used
+    """, (
+        session_id,
+        project_id,
+        transcript_path,
+        stats.get("started_at"),
+        stats.get("ended_at"),
+        stats.get("message_count", 0),
+        stats.get("tool_count", 0),
+        json.dumps(stats.get("tools_used", []))
+    ))
+    conn.commit()
+
+
+def insert_improvement(conn: sqlite3.Connection, improvement: dict,
+                       session_id: str = None, project_id: int = None) -> int:
+    """Insert improvement, return id. Returns -1 if duplicate."""
+    content_hash = hashlib.sha256(
+        (improvement.get("content", "") + improvement.get("target_path", "")).encode()
+    ).hexdigest()[:16]
+
+    try:
+        cursor = conn.execute("""
+            INSERT INTO improvements (
+                session_id, project_id, type, title, description, content,
+                confidence, target_type, target_path, rationale, content_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            session_id,
+            project_id,
+            improvement["type"],
+            improvement["title"],
+            improvement.get("description"),
+            improvement["content"],
+            improvement["confidence"],
+            improvement.get("target_type"),
+            improvement.get("target_path"),
+            improvement.get("rationale"),
+            content_hash
+        ))
+        conn.commit()
+        return cursor.lastrowid
+    except sqlite3.IntegrityError:
+        return -1  # Duplicate
+
+
+def get_improvements(conn: sqlite3.Connection, status: str = None,
+                     limit: int = 100) -> list:
+    """Get improvements, optionally filtered by status."""
+    if status:
+        cursor = conn.execute(
+            "SELECT * FROM improvements WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+            (status, limit)
+        )
+    else:
+        cursor = conn.execute(
+            "SELECT * FROM improvements ORDER BY created_at DESC LIMIT ?",
+            (limit,)
+        )
+    return [dict(row) for row in cursor.fetchall()]
+
+
+def get_improvement(conn: sqlite3.Connection, improvement_id: int) -> dict:
+    """Get single improvement by id, including project path."""
+    cursor = conn.execute("""
+        SELECT i.*, p.path as project_path
+        FROM improvements i
+        LEFT JOIN projects p ON i.project_id = p.id
+        WHERE i.id = ?
+    """, (improvement_id,))
+    row = cursor.fetchone()
+    return dict(row) if row else None
+
+
+def update_improvement_status(conn: sqlite3.Connection, improvement_id: int,
+                              status: str, reason: str = None) -> bool:
+    """Update improvement status."""
+    if status == "rejected":
+        conn.execute(
+            "UPDATE improvements SET status = ?, rejection_reason = ?, resolved_at = ? WHERE id = ?",
+            (status, reason, datetime.now().isoformat(), improvement_id)
+        )
+    else:
+        resolved_at = datetime.now().isoformat() if status in ("applied", "rejected") else None
+        conn.execute(
+            "UPDATE improvements SET status = ?, resolved_at = ? WHERE id = ?",
+            (status, resolved_at, improvement_id)
+        )
+    conn.commit()
+    return conn.total_changes > 0
+
+
+def get_unreflected_sessions(conn: sqlite3.Connection, limit: int = 5) -> list:
+    """Get sessions that haven't been reflected yet."""
+    cursor = conn.execute("""
+        SELECT s.*, p.path as project_path, p.name as project_name
+        FROM sessions s
+        LEFT JOIN projects p ON s.project_id = p.id
+        WHERE s.reflected = 0
+        ORDER BY s.ended_at DESC
+        LIMIT ?
+    """, (limit,))
+    return [dict(row) for row in cursor.fetchall()]
+
+
+def mark_session_reflected(conn: sqlite3.Connection, session_id: str) -> None:
+    """Mark session as reflected."""
+    conn.execute("UPDATE sessions SET reflected = 1 WHERE id = ?", (session_id,))
+    conn.commit()
