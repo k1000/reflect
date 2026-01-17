@@ -133,20 +133,35 @@ def cmd_reflect(args):
 
         total_improvements = 0
 
+        def on_improvement(conn, imp, session):
+            """Callback: each specialist submits its own improvements."""
+            nonlocal total_improvements
+            imp_id = insert_improvement(
+                conn, imp,
+                session_id=session["id"],
+                project_id=session.get("project_id")
+            )
+            if imp_id > 0:
+                total_improvements += 1
+                print(f"  + {imp['title']} ({imp['type']})")
+
         for session in sessions:
             print(f"Analyzing session {session['id']}...")
-            result = run_claude_reflect(session)
+            use_specialists = not getattr(args, 'legacy', False)
 
-            improvements = result.get("improvements", [])
-            for imp in improvements:
-                imp_id = insert_improvement(
-                    conn, imp,
-                    session_id=session["id"],
-                    project_id=session.get("project_id")
+            if use_specialists:
+                # Specialists submit their own improvements via callback
+                run_claude_reflect(
+                    session,
+                    use_specialists=True,
+                    conn=conn,
+                    on_improvement=on_improvement,
                 )
-                if imp_id > 0:
-                    total_improvements += 1
-                    print(f"  + {imp['title']} ({imp['type']})")
+            else:
+                # Legacy mode: collect and insert
+                result = run_claude_reflect(session, use_specialists=False)
+                for imp in result.get("improvements", []):
+                    on_improvement(conn, imp, session)
 
             mark_session_reflected(conn, session["id"])
 
@@ -336,6 +351,7 @@ def main():
     p_reflect = subparsers.add_parser("reflect", help="Run reflection analysis")
     p_reflect.add_argument("--session-id", help="Specific session to reflect on")
     p_reflect.add_argument("--all", action="store_true", help="Reflect on all unreflected sessions")
+    p_reflect.add_argument("--legacy", action="store_true", help="Use legacy single-prompt analysis")
 
     # add
     p_add = subparsers.add_parser("add", help="Add improvements from JSON")

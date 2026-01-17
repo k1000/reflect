@@ -14,6 +14,11 @@ LOG_PATH = DATA_DIR / "reflection.log"
 LOCK_TIMEOUT = 10  # seconds
 SQLITE_TIMEOUT = 5000  # milliseconds
 
+# Agent configuration
+USE_SPECIALIST_AGENTS = True  # Set to False to use legacy single-prompt
+AGENT_TIMEOUT_CLASSIFY = 60  # seconds for classifier
+AGENT_TIMEOUT_SPECIALIST = 90  # seconds for each specialist
+
 
 def get_plugin_root() -> Path:
     """Get plugin root from env or script location."""

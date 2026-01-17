@@ -2,18 +2,20 @@
 
 A Claude Code plugin that automatically analyzes your coding sessions and proposes improvements.
 
+Reflect helps you capture knowledge, automate repetitive tasks, and refine your agentic workflows by analyzing what you actually do, not just what you say.
+
 ## What It Does
 
 After each Claude Code session ends, Reflect:
 
-1. **Logs the session** - Parses the transcript to extract stats (tools used, message count, etc.)
-2. **Analyzes patterns** - Uses Claude to identify potential improvements
-3. **Proposes changes** - Categorizes improvements into:
-   - **Process**: Agentic behaviors (skills, commands, agent scripts)
-   - **Automation**: Non-agentic user tooling (scripts, git hooks)
-   - **Knowledge**: Documentation (READMEs)
-4. **Notifies you** - Sends a notification with a link to review improvements
-5. **Web UI** - Review, apply, reject, or postpone improvements
+1.  **Logs the session**: Parses the transcript to extract stats (tools used, message count, etc.)
+2.  **Analyzes patterns**: Uses Claude to identify potential improvements
+3.  **Proposes changes**: Categorizes improvements into:
+    -   **Process**: Agentic behaviors (skills, commands, agent scripts)
+    -   **Automation**: Non-agentic user tooling (scripts, git hooks)
+    -   **Knowledge**: Documentation (READMEs)
+4.  **Notifies you**: Sends a notification with a link to review improvements
+5.  **Web UI**: Review, apply, reject, postpone, or export improvements
 
 ## Installation
 
@@ -48,9 +50,9 @@ Restart Claude Code to load the plugin.
 
 ### Automatic (Default)
 
-Reflection runs automatically when you end a Claude Code session. If improvements are found, you'll get a notification.
+Reflection runs automatically in the background when you end a Claude Code session. If improvements are found, you will receive a system notification.
 
-### Manual
+### Manual CLI
 
 Use the `/reflect` command in Claude Code, or run directly:
 
@@ -61,17 +63,86 @@ python3 ~/Development/reflect/scripts/reflection.py reflect --all
 # List pending improvements
 python3 ~/Development/reflect/scripts/reflection.py list --status pending
 
+# Export an improvement to a markdown file
+python3 ~/Development/reflect/scripts/reflection.py export <id>
+
 # Start web UI
 python3 ~/Development/reflect/scripts/reflection.py serve
 ```
 
 ### Web UI
 
-Open http://localhost:9823 to review improvements:
+Open `http://localhost:9823` to review improvements:
 
-- **Apply** - Write the improvement to its target file
-- **Reject** - Mark as rejected (with optional reason)
-- **Postpone** - Save for later review
+-   **Apply**: Write the improvement to its target file.
+-   **Export**: Save the improvement as a markdown file (`improvement-<id>.md`) in your project root for manual processing.
+-   **Reject**: Mark as rejected (with optional reason).
+-   **Postpone**: Save for later review.
+
+## Philosophy & Architecture
+
+### Session Lifecycle
+
+```
+  User works with Claude
+           │
+           ▼
+  ┌─────────────────┐
+  │  Session Ends   │
+  └────────┬────────┘
+           │
+           ▼
+  ┌─────────────────┐      ┌──────────────────┐
+  │ session-end-    │─────▶│ reflection.py    │
+  │ hook.sh         │      │ log              │
+  └────────┬────────┘      └────────┬─────────┘
+           │                        │
+           ▼                        ▼
+  ┌─────────────────┐      ┌──────────────────┐
+  │ Trigger reflect │      │   claude.db      │
+  │ in background   │      │                  │
+  └─────────────────┘      └──────────────────┘
+```
+
+## Targeting Philosophy
+
+Reflect operates on the principle of **Context Saturation Prevention**. We want to improve the agent's behavior without polluting the global context with rules that don't apply everywhere.
+
+**Critical Rule: Most Specific Wins.**
+
+### Targeting Decision Matrix
+
+| Scope | Target | Context Impact | Example |
+|-------|--------|----------------|---------|
+| Single module | `module` | Minimal | "API endpoints must validate input" |
+| Specific behavior | `project_skill` | On-demand | "Run tests after editing test files" |
+| User-invoked workflow | `project_command` | On-demand | "Interactive release checklist" |
+| Agent helper | `agent_script` | On-demand | "Script to parse test output" |
+| User tooling | `user_script` or `hook` | On-demand | "Pre-commit formatting" |
+| Cross-module pattern | `project_agents` | **Every session** | "Use TypeScript strict mode" |
+
+### Improvement Types
+
+#### 1. Process (Agentic AI)
+Changes to Claude's behavior. We strive to keep these scoped to the project or module.
+
+-   `module`: `<project>/<module>/AGENTS.md` (Module-specific rules)
+-   `project_skill`: `<project>/.claude/skills/*.md` (Behavior patterns)
+-   `project_command`: `<project>/.claude/commands/*.md` (User-invoked workflows)
+-   `agent_script`: `<project>/scripts/*` (Agent helper scripts)
+-   `project_agents`: `<project>/AGENTS.md` (Project-wide rules - **Use sparingly!**)
+
+#### 2. Knowledge (Documentation)
+Captures non-obvious context.
+
+-   `module_readme`: `<project>/<module>/README.md`
+-   `project_readme`: `<project>/README.md`
+
+#### 3. Automation (Non-Agentic)
+User tooling that doesn't affect Claude directly.
+
+-   `user_script`: `<project>/scripts/*`
+-   `hook`: `<project>/.git/hooks/*`
 
 ## CLI Reference
 
@@ -87,101 +158,33 @@ Commands:
   list             List improvements
   show <id>        Show improvement details
   apply <id>       Apply an improvement
+  export <id>      Export an improvement to markdown
   reject <id>      Reject an improvement
   postpone <id>    Postpone an improvement
   serve            Start web UI server (port 9823)
 ```
 
-## Improvement Types
-
-### Process (Agentic AI)
-
-Changes to Claude's behavior:
-
-| Target | Location | Use Case |
-|--------|----------|----------|
-| `module` | `<project>/<module>/AGENTS.md` | Module-specific rules |
-| `project_skill` | `<project>/.claude/skills/*.md` | Behavior patterns |
-| `project_command` | `<project>/.claude/commands/*.md` | User-invoked workflows |
-| `agent_script` | `<project>/scripts/*` | Agent helper scripts |
-| `project_agents` | `<project>/AGENTS.md` | Project-wide rules (use sparingly) |
-
-### Knowledge (Documentation)
-
-| Target | Location | Use Case |
-|--------|----------|----------|
-| `module_readme` | `<project>/<module>/README.md` | Module details |
-| `project_readme` | `<project>/README.md` | Architecture docs |
-
-### Automation (Non-Agentic)
-
-User tooling that doesn't affect Claude:
-
-| Target | Location | Use Case |
-|--------|----------|----------|
-| `user_script` | `<project>/scripts/*` | User-triggered scripts |
-| `hook` | `<project>/.git/hooks/*` | Git hooks |
-
-## Configuration
-
-### Data Location
+## Data & Configuration
 
 All data is stored in `~/.claude/data/`:
+-   `claude.db`: SQLite database containing projects, sessions, and improvements.
+-   `reflection.lock`: Lock file for concurrency.
+-   `reflection.log`: Log file.
 
-- `claude.db` - SQLite database
-- `reflection.lock` - Lock file for concurrency
-- `reflection.log` - Log file
+## Transcript Format
 
-### Plugin Files
+Reflect parses the JSONL session transcripts generated by Claude Code (`~/.claude/transcripts/ses_<id>.jsonl`).
 
-```
-~/.claude/plugins/local/reflect/
-├── .claude-plugin/plugin.json
-├── commands/reflect.md
-├── hooks/
-│   ├── hooks.json
-│   └── session-end.sh
-└── scripts/reflection.py
-```
-
-## Architecture
-
-```
-Session End
-    │
-    ▼
-hook-entry ─────► log (sync) ─────► reflect (background)
-                     │                    │
-                     ▼                    ▼
-              sessions table      Claude CLI analysis
-                                         │
-                                         ▼
-                               improvements table
-                                         │
-                                         ▼
-                                   Notification
-                                         │
-                                         ▼
-                                    Web UI (9823)
+```json
+{"type":"user","timestamp":"...","content":"user message"}
+{"type":"tool_use","timestamp":"...","tool_name":"bash","tool_input":{...}}
 ```
 
 ## Troubleshooting
 
-### Plugin not loading
-
-1. Check `~/.claude/settings.json` has `"reflect@local": true` in `enabledPlugins`
-2. Restart Claude Code
-
-### No improvements appearing
-
-1. Check if sessions are being logged: `python3 reflection.py list`
-2. Check logs: `cat ~/.claude/data/reflection.log`
-3. Run reflection manually: `python3 reflection.py reflect --all`
-
-### Web UI not starting
-
-1. Check if port 9823 is available
-2. Run with different port: `python3 reflection.py serve --port 9824`
+-   **No improvements?** Run `reflection.py reflect --all` to force analysis.
+-   **Web UI not starting?** Check if port 9823 is used: `lsof -i :9823`.
+-   **Logs**: Check `~/.claude/data/reflection.log` for errors.
 
 ## License
 
