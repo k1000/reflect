@@ -1,6 +1,7 @@
 """Session analyzer with classifier + specialist architecture."""
 
 import json
+import shutil
 import subprocess
 import re
 from pathlib import Path
@@ -14,20 +15,63 @@ from .config import (
 )
 
 # Load agent prompts from .claude/agents/*.md files
-_AGENTS_DIR = Path(__file__).parents[2] / ".claude" / "agents"
+# We look for the .claude directory relative to the repository root.
+# This file is in scripts/reflect/analyzer.py
+# Repository root is 2 levels up from scripts directory (scripts/reflect/../../)
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_AGENTS_DIR = _REPO_ROOT / ".claude" / "agents"
 
 
 def _load_agent_prompt(name: str) -> str:
     """Load agent prompt from .claude/agents/reflect-{name}.md"""
     path = _AGENTS_DIR / f"reflect-{name}.md"
+    if not path.exists():
+        # Fallback for when installed as a package without the full repo
+        # Try to find relative to user's home directory if standard location
+        path = Path.home() / ".claude" / "agents" / f"reflect-{name}.md"
+        
+    if not path.exists():
+        log_message(f"Agent prompt not found: {path} (and fallback)")
+        return ""
+        
     return path.read_text()
 
 
-def _run_claude_prompt(prompt: str, timeout: int = 120) -> dict:
-    """Execute a single Claude CLI call and parse JSON response."""
+def _check_claude_cli() -> bool:
+    """Check if claude CLI is available."""
+    return shutil.which("claude") is not None
+
+
+def _run_claude_prompt(
+    prompt: str,
+    timeout: int = 120,
+    tools: list[str] = None,
+    working_dir: str = None,
+) -> dict:
+    """Execute a single Claude CLI call and parse JSON response.
+
+    Args:
+        prompt: The prompt to send to Claude
+        timeout: Timeout in seconds
+        tools: List of tool names to enable (e.g., ["Read", "Glob", "Grep"])
+        working_dir: Working directory for tool access
+    """
+    if not _check_claude_cli():
+        log_message("Claude CLI not found in PATH")
+        return {}
+
     try:
+        cmd = ["claude", "-p", prompt, "--output-format", "json"]
+
+        if tools:
+            cmd.extend(["--tools", ",".join(tools)])
+            cmd.append("--dangerously-skip-permissions")
+
+        if working_dir:
+            cmd.extend(["--add-dir", working_dir])
+
         result = subprocess.run(
-            ["claude", "-p", prompt, "--output-format", "json"],
+            cmd,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -120,12 +164,21 @@ def _refine_draft(draft: dict, session_context: dict) -> dict:
         log_message(f"Unknown category: {category}")
         return {}
 
+    project_path = session_context.get("project_path", "unknown")
+
     prompt = _load_agent_prompt(agent_type).format(
         draft_json=json.dumps(draft, indent=2),
-        project_path=session_context.get("project_path", "unknown"),
+        project_path=project_path,
         session_id=session_context.get("session_id", "unknown"),
     )
-    result = _run_claude_prompt(prompt, timeout=AGENT_TIMEOUT_SPECIALIST)
+
+    # Specialists can explore the project to avoid duplicates and find context
+    result = _run_claude_prompt(
+        prompt,
+        timeout=AGENT_TIMEOUT_SPECIALIST,
+        tools=["Read", "Glob", "Grep"],
+        working_dir=project_path if project_path != "unknown" else None,
+    )
 
     # Specialist returns a single improvement (not a list)
     if result and "type" in result:
