@@ -1,38 +1,28 @@
 ---
 name: reflect
-description: Manually analyze recent sessions and propose improvements
+description: Analyze current session and propose improvements
 ---
 
-Run the reflection analysis on recent sessions to identify patterns and propose improvements.
-
-## What This Does
-
-Analyzes your Claude Code session transcripts to identify:
-- **Process improvements**: Agentic behavior patterns (skills, commands, agent scripts)
-- **Automation opportunities**: Non-agentic user tooling (scripts, git hooks)
-- **Knowledge capture**: Documentation for READMEs
+Analyze this session to identify improvements.
 
 ## Instructions
 
-1. Run reflection analysis on unreflected sessions:
-   ```bash
-   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/reflection.py" reflect --all
-   ```
+1. Use the Task tool with `subagent_type=reflect-classifier` to analyze the current session
+2. For each draft recommendation returned:
+   - **process** drafts → Task tool with `subagent_type=reflect-process`
+   - **automation** drafts → Task tool with `subagent_type=reflect-automation`
+   - **knowledge** drafts → Task tool with `subagent_type=reflect-knowledge`
+3. Present refined improvements to the user for approval
+4. For approved improvements, use Task tool with `subagent_type=improvement-executor`
 
-2. List pending improvements:
-   ```bash
-   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/reflection.py" list --status pending
-   ```
+## Categories
 
-3. Start the web UI to review and apply improvements:
-   ```bash
-   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/reflection.py" serve &
-   ```
+- **Process**: Agentic behavior patterns (skills, commands, AGENTS.md rules)
+- **Automation**: User tooling (scripts, git hooks)
+- **Knowledge**: Documentation for READMEs
 
-4. Open http://localhost:9823 in your browser to review improvements.
+## Save Path
 
-## Quick Actions
+All agents save to: `<project>/reflect/YYYY-MM-DD_[aut,doc,proc]_<title>.md`
 
-- **Apply an improvement**: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/reflection.py" apply <id>`
-- **Reject an improvement**: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/reflection.py" reject <id> "reason"`
-- **Postpone for later**: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/reflection.py" postpone <id>`
+Where: `aut`=automation, `doc`=knowledge, `proc`=process
