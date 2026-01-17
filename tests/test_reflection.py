@@ -194,6 +194,19 @@ class TestPathValidation(unittest.TestCase):
         )
         self.assertTrue(valid)
 
+    def test_relative_project_path(self):
+        """Test that relative paths are resolved against project root."""
+        valid = utils.validate_target_path(
+            "src/test.ts",
+            project_path="/project"
+        )
+        self.assertTrue(valid)
+
+    def test_relative_path_without_project_root_invalid(self):
+        """Test that relative paths are invalid without a project root."""
+        valid = utils.validate_target_path("src/test.ts")
+        self.assertFalse(valid)
+
     def test_invalid_path_outside_allowed(self):
         """Test that paths outside allowed locations are invalid."""
         valid = utils.validate_target_path(

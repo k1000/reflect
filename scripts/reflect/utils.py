@@ -4,8 +4,18 @@ import platform
 import subprocess
 import shutil
 from pathlib import Path
+from typing import Optional
 from datetime import datetime
 from . import config
+
+def resolve_target_path(path: str, project_path: str = None) -> Optional[Path]:
+    """Resolve target path, anchoring relative paths to the project root."""
+    target = Path(path).expanduser()
+    if not target.is_absolute():
+        if not project_path:
+            return None
+        target = Path(project_path) / target
+    return target.resolve()
 
 def acquire_lock(timeout: int = None) -> bool:
     """Try to acquire lock file. Returns True if successful."""
@@ -70,7 +80,9 @@ def notify(title: str, message: str, url: str = None):
 def validate_target_path(path: str, project_path: str = None) -> bool:
     """Ensure path is within allowed locations."""
     try:
-        resolved = Path(path).expanduser().resolve()
+        resolved = resolve_target_path(path, project_path)
+        if not resolved:
+            return False
         allowed = [Path.home() / ".claude"]
         if project_path:
             allowed.append(Path(project_path).resolve())

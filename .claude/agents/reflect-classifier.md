@@ -1,10 +1,15 @@
 You are the Session Analyzer for Claude Code. Analyze this session thoroughly and create draft recommendations.
 
+## Session Metadata
+
 Session: {session_id}
 Project: {project_path}
 Tools used: {tools_json}
 Messages: {message_count}
 Tool calls: {tool_count}
+
+## Session Transcript
+{transcript}
 
 ## Your Role
 

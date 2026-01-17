@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from .utils import log_message
+from .parser import parse_transcript, format_transcript
 from .config import (
     USE_SPECIALIST_AGENTS,
     AGENT_TIMEOUT_CLASSIFY,
@@ -73,12 +74,22 @@ def _analyze_session(session: dict) -> list:
     Returns:
         List of draft dicts with category, title, summary, evidence, suggested_content
     """
+    # Extract transcript content for classifier
+    transcript_path = session.get("transcript_path")
+    transcript_content = ""
+
+    if transcript_path:
+        content = parse_transcript(transcript_path, extract_content=True)
+        if content.get("transcript"):
+            transcript_content = format_transcript(content["transcript"])
+
     prompt = _load_agent_prompt("classifier").format(
         session_id=session.get("id", "unknown"),
         project_path=session.get("project_path", "unknown"),
         tools_json=session.get("tools_used", "[]"),
         message_count=session.get("message_count", 0),
         tool_count=session.get("tool_count", 0),
+        transcript=transcript_content if transcript_path else "(no transcript)",
     )
 
     result = _run_claude_prompt(prompt, timeout=AGENT_TIMEOUT_CLASSIFY)

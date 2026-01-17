@@ -1,7 +1,7 @@
 import os
 import sqlite3
 from pathlib import Path
-from .utils import validate_target_path, backup_file
+from .utils import validate_target_path, backup_file, resolve_target_path
 from .database import get_improvement, update_improvement_status
 
 def apply_improvement(conn: sqlite3.Connection, improvement_id: int) -> tuple:
@@ -20,11 +20,13 @@ def apply_improvement(conn: sqlite3.Connection, improvement_id: int) -> tuple:
     if not target_path:
         return False, "No target path specified"
 
-    # Expand and validate path
-    target = Path(target_path).expanduser()
-
     # Get project path from improvement data
     project_path = imp.get("project_path")
+
+    # Resolve relative paths against project root.
+    target = resolve_target_path(target_path, project_path)
+    if not target:
+        return False, "Relative target path requires project path"
 
     if not validate_target_path(str(target), project_path):
         return False, f"Target path not allowed: {target}"
