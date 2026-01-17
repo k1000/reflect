@@ -15,7 +15,7 @@ from .database import (
 from .parser import parse_transcript
 from .utils import acquire_lock, release_lock, log_message, notify
 from .analyzer import run_claude_reflect
-from .improver import apply_improvement
+from .improver import apply_improvement, export_improvement
 from .server import ReflectionHandler, is_port_in_use
 
 
@@ -244,6 +244,20 @@ def cmd_apply(args):
         return 1
 
 
+def cmd_export(args):
+    """Export an improvement."""
+    conn = get_connection()
+    success, message, filepath = export_improvement(conn, args.id)
+    conn.close()
+
+    if success:
+        print(f"✓ {message}: {filepath}")
+        return 0
+    else:
+        print(f"✗ {message}", file=sys.stderr)
+        return 1
+
+
 def cmd_reject(args):
     """Reject an improvement."""
     conn = get_connection()
@@ -340,6 +354,10 @@ def main():
     p_apply = subparsers.add_parser("apply", help="Apply an improvement")
     p_apply.add_argument("id", type=int, help="Improvement ID")
 
+    # export
+    p_export = subparsers.add_parser("export", help="Export an improvement to markdown")
+    p_export.add_argument("id", type=int, help="Improvement ID")
+
     # reject
     p_reject = subparsers.add_parser("reject", help="Reject an improvement")
     p_reject.add_argument("id", type=int, help="Improvement ID")
@@ -368,6 +386,7 @@ def main():
         "list": cmd_list,
         "show": cmd_show,
         "apply": cmd_apply,
+        "export": cmd_export,
         "reject": cmd_reject,
         "postpone": cmd_postpone,
         "serve": cmd_serve,

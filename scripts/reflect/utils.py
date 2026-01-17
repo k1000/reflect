@@ -5,26 +5,28 @@ import subprocess
 import shutil
 from pathlib import Path
 from datetime import datetime
-from .config import DATA_DIR, LOCK_PATH, LOCK_TIMEOUT, LOG_PATH
+from . import config
 
-def acquire_lock(timeout: int = LOCK_TIMEOUT) -> bool:
+def acquire_lock(timeout: int = None) -> bool:
     """Try to acquire lock file. Returns True if successful."""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if timeout is None:
+        timeout = config.LOCK_TIMEOUT
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     start = time.time()
 
     while time.time() - start < timeout:
         try:
             # Try to create lock file exclusively
-            fd = os.open(str(LOCK_PATH), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            fd = os.open(str(config.LOCK_PATH), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             os.write(fd, str(os.getpid()).encode())
             os.close(fd)
             return True
         except FileExistsError:
             # Check if lock is stale (older than 5 minutes)
             try:
-                mtime = LOCK_PATH.stat().st_mtime
+                mtime = config.LOCK_PATH.stat().st_mtime
                 if time.time() - mtime > 300:  # 5 minutes
-                    LOCK_PATH.unlink()
+                    config.LOCK_PATH.unlink()
                     continue
             except FileNotFoundError:
                 continue
@@ -36,15 +38,15 @@ def acquire_lock(timeout: int = LOCK_TIMEOUT) -> bool:
 def release_lock():
     """Release lock file."""
     try:
-        LOCK_PATH.unlink()
+        config.LOCK_PATH.unlink()
     except FileNotFoundError:
         pass
 
 
 def log_message(message: str):
     """Log message to reflection log file."""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    with open(LOG_PATH, "a") as f:
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with open(config.LOG_PATH, "a") as f:
         f.write(f"{datetime.now().isoformat()} - {message}\n")
 
 
