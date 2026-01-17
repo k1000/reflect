@@ -56,6 +56,16 @@ def release_lock():
 def log_message(message: str):
     """Log message to reflection log file."""
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    
+    # Simple manual rotation to avoid importing logging module overhead if unnecessary
+    # Check size
+    try:
+        if config.LOG_PATH.exists() and config.LOG_PATH.stat().st_size > 1024 * 1024:  # 1MB
+            backup = config.LOG_PATH.with_suffix(".log.1")
+            shutil.move(config.LOG_PATH, backup)
+    except Exception:
+        pass
+
     with open(config.LOG_PATH, "a") as f:
         f.write(f"{datetime.now().isoformat()} - {message}\n")
 
