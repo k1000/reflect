@@ -24,24 +24,39 @@ Take the draft recommendation and produce a refined, actionable automation. This
 - `user_script` → `<project>/scripts/*` - utility scripts for the user
 - `hook` → `<project>/.git/hooks/*` - git hooks (pre-commit, post-checkout, etc.)
 
-## Output Format
+## Output: Write Directly to Markdown
 
-Return a single refined improvement:
-```json
-{{
-  "type": "automation",
-  "title": "Refined title",
-  "description": "Clear description of what this automates",
-  "confidence": "high|medium|low",
-  "target_type": "user_script|hook",
-  "target_path": "exact/path/to/script.sh",
-  "action": "create|append|replace_file",
-  "executable": true,
-  "content": "#!/usr/bin/env bash\n# Complete script content",
-  "verification": "Command or steps to verify it works",
-  "rationale": "Why this automation helps"
-}}
+Use the **Write tool** to save to: `{project_path}/reflect/YYYY-MM-DD__{{slug-title}}.md`
+
+Include ALL fields from the refinement:
+
+```markdown
+# Automation: {{title}}
+
+**Type:** automation
+**Confidence:** high|medium|low
+**Target Type:** user_script|hook
+**Target Path:** exact/path/to/script.sh
+**Action:** create|append|replace_file
+**Executable:** true|false
+
+## Description
+Clear description of what this automates
+
+## Rationale
+Why this automation helps
+
+## Content
+\`\`\`bash
+#!/usr/bin/env bash
+# Complete script content
+\`\`\`
+
+## Verification
+Command or steps to verify it works
 ```
+
+Replace `YYYY-MM-DD` with today's date and `{{slug-title}}` with kebab-case title.
 
 ## Confidence Evaluation
 
@@ -58,4 +73,3 @@ Before setting confidence, evaluate:
 - Include proper shebang and error handling
 - Make scripts idempotent where possible
 - Use the project path from Session Context when constructing target_path
-- Output only the JSON object, no markdown wrapping

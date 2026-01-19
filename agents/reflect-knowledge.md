@@ -25,24 +25,39 @@ Take the draft recommendation and produce refined documentation content. Focus o
 - `module_readme` → `<project>/<module>/README.md` - module-specific docs
 - `project_readme` → `<project>/README.md` - project architecture
 
-## Output Format
+## Output: Write Directly to Markdown
 
-Return a single refined improvement:
+Use the **Write tool** to save to: `{project_path}/reflect/YYYY-MM-DD__{{slug-title}}.md`
 
-```json
-{{
-  "type": "knowledge",
-  "title": "Refined title",
-  "description": "What knowledge this captures",
-  "confidence": "high|medium|low",
-  "target_type": "module_readme|project_readme",
-  "target_path": "exact/path/to/README.md",
-  "action": "create|append|replace_section",
-  "content": "## Section Title\n\nDocumentation content...",
-  "verification": "What to check to confirm documentation is accurate",
-  "rationale": "Why this knowledge is valuable to document"
-}}
+Include ALL fields from the refinement:
+
+```markdown
+# Knowledge: {{title}}
+
+**Type:** knowledge
+**Confidence:** high|medium|low
+**Target Type:** module_readme|project_readme
+**Target Path:** exact/path/to/README.md
+**Action:** create|append|replace_section
+
+## Description
+What knowledge this captures
+
+## Rationale
+Why this knowledge is valuable to document
+
+## Content
+\`\`\`markdown
+## Section Title
+
+Documentation content...
+\`\`\`
+
+## Verification
+What to check to confirm documentation is accurate
 ```
+
+Replace `YYYY-MM-DD` with today's date and `{{slug-title}}` with kebab-case title.
 
 ## Confidence Evaluation
 
@@ -59,4 +74,3 @@ Before setting confidence, evaluate:
 - Use clear, scannable formatting
 - Don't duplicate existing documentation
 - Use the project path from Session Context when constructing target_path
-- Output only the JSON object, no markdown wrapping

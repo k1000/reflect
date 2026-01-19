@@ -14,9 +14,7 @@ LOCK_TIMEOUT = 10  # seconds
 SQLITE_TIMEOUT = 5000  # milliseconds
 
 # Agent configuration
-USE_SPECIALIST_AGENTS = True  # Set to False to use legacy single-prompt
-AGENT_TIMEOUT_CLASSIFY = 60  # seconds for classifier
-AGENT_TIMEOUT_SPECIALIST = 90  # seconds for each specialist
+AGENT_TIMEOUT_CLASSIFY = 180  # seconds for classifier (calls specialists via Task)
 
 
 def get_plugin_root() -> Path:

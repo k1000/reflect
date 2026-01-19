@@ -123,19 +123,27 @@ def export_improvement(conn: sqlite3.Connection, improvement_id: int) -> tuple:
     # Build filename
     filename = f"{date_str}_{type_code}_{title_slug}.md"
 
-    # Construct file content
-    content = f"# {imp['title']}\n\n"
-    content += f"**Type**: {imp['type']}\n"
-    content += f"**Confidence**: {imp['confidence']}\n"
-    content += f"**Target**: {imp.get('target_type')} → {imp.get('target_path')}\n\n"
+    # Construct file content with YAML frontmatter
+    content = "---\n"
+    content += f"id: {imp['id']}\n"
+    content += f"type: {imp['type']}\n"
+    content += f"confidence: {imp['confidence']}\n"
+    content += f"status: {imp['status']}\n"
+    content += f"target_type: {imp.get('target_type') or 'null'}\n"
+    content += f"target_path: {imp.get('target_path') or 'null'}\n"
+    content += f"session_id: {imp.get('session_id') or 'null'}\n"
+    content += f"created_at: {imp.get('created_at') or 'null'}\n"
+    content += "---\n\n"
+
+    content += f"# {imp['title']}\n\n"
 
     if imp.get('description'):
-        content += f"## Description\n{imp['description']}\n\n"
+        content += f"## Description\n\n{imp['description']}\n\n"
 
     if imp.get('rationale'):
-        content += f"## Rationale\n{imp['rationale']}\n\n"
+        content += f"## Rationale\n\n{imp['rationale']}\n\n"
 
-    content += "## Content\n```\n"
+    content += "## Content\n\n```\n"
     content += imp['content']
     content += "\n```\n"
 

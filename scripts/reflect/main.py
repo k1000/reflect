@@ -4,6 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from . import config
 from .config import VERSION, DB_PATH, DATA_DIR
 from .database import (
     init_db, get_connection, get_or_create_project,
@@ -90,10 +91,11 @@ def cmd_hook_entry(args):
     
     wrapper_path = Path(__file__).parent.parent / "reflection.py"
     
+    debug_log = open(config.DATA_DIR / "reflect-debug.log", "a")
     subprocess.Popen(
         [sys.executable, str(wrapper_path), "reflect", "--session-id", session_id],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=debug_log,
+        stderr=subprocess.STDOUT,
         start_new_session=True
     )
 

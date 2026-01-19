@@ -41,25 +41,25 @@ You are the primary analyst. Read the session carefully and identify actionable 
 
 ## Output Format
 
-Return JSON with draft recommendations:
-```json
-{{
-  "drafts": [
-    {{
-      "category": "process|automation|knowledge",
-      "title": "Short descriptive title",
-      "summary": "What this improvement does and why it matters",
-      "evidence": "Specific session evidence that supports this recommendation",
-      "suggested_content": "Draft content for the specialist to refine"
-    }}
-  ]
-}}
+Return improvements in this exact YAML format:
+
+```
+---
+- type: process|automation|knowledge
+  title: Short descriptive title
+  description: What this improvement does
+  rationale: Session evidence (1-2 sentences)
+  content: Brief core idea (2-3 lines max)
+  confidence: high|medium|low
+  target_type: skill|hook|project_readme|etc
+  target_path: relative/path/to/file
+---
 ```
 
 ## Guidelines
 
-- Be thorough but selective - only recommend genuinely valuable improvements
-- Provide concrete evidence from the session for each draft
-- Write clear summaries that help specialists understand intent
-- If no improvements found, return `{{"drafts": []}}`
-- Output only the JSON object, no markdown wrapping
+- Max 3 improvements per session
+- Keep content brief - just the core idea
+- Keep rationale to 1-2 sentences
+- If no improvements, output: `---\n---`
+- Output ONLY the YAML block, nothing else

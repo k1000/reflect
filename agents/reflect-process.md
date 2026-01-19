@@ -28,24 +28,37 @@ Take the draft recommendation and produce a refined, actionable improvement for 
 - `agent_script` → `<project>/scripts/*` - helper scripts Claude uses
 - `project_agents` → `<project>/AGENTS.md` - project-wide rules (LAST RESORT)
 
-## Output Format
+## Output: Write Directly to Markdown
 
-Return a single refined improvement:
+Use the **Write tool** to save to: `{project_path}/reflect/YYYY-MM-DD__{{slug-title}}.md`
 
-```json
-{{
-  "type": "process",
-  "title": "Refined title",
-  "description": "Clear description of what this improves",
-  "confidence": "high|medium|low",
-  "target_type": "module|project_skill|project_command|agent_script|project_agents",
-  "target_path": "exact/path/to/file.md",
-  "action": "create|append|replace_section",
-  "content": "The actual content to write",
-  "verification": "How to verify the behavior change works",
-  "rationale": "Why this improvement matters"
-}}
+Include ALL fields from the refinement:
+
+```markdown
+# Process: {{title}}
+
+**Type:** process
+**Confidence:** high|medium|low
+**Target Type:** module|project_skill|project_command|agent_script|project_agents
+**Target Path:** exact/path/to/file.md
+**Action:** create|append|replace_section
+
+## Description
+Clear description of what this improves
+
+## Rationale
+Why this improvement matters
+
+## Content
+\`\`\`markdown
+The actual content to write
+\`\`\`
+
+## Verification
+How to verify the behavior change works
 ```
+
+Replace `YYYY-MM-DD` with today's date and `{{slug-title}}` with kebab-case title.
 
 ## Confidence Evaluation
 
@@ -62,4 +75,3 @@ Before setting confidence, evaluate:
 - Choose the most specific target_type
 - Use the project path from Session Context when constructing target_path
 - Be concise but complete
-- Output only the JSON object, no markdown wrapping
