@@ -8,31 +8,25 @@ Reflect helps you capture knowledge, automate repetitive tasks, and refine your 
 
 After each Claude Code session ends, Reflect:
 
-1.  **Logs the session**: Parses the transcript to extract stats (tools used, message count, etc.)
-2.  **Analyzes patterns**: Uses Claude to identify potential improvements
-3.  **Proposes changes**: Categorizes improvements into:
-    -   **Process**: Agentic behaviors (skills, commands, agent scripts)
-    -   **Automation**: Non-agentic user tooling (scripts, git hooks)
-    -   **Knowledge**: Documentation (READMEs)
-4.  **Notifies you**: Sends a notification with a link to review improvements
-5.  **Web UI**: Review, apply, reject, postpone, or export improvements
+1. **Logs the session**: Parses the transcript to extract stats (tools used, message count, etc.)
+2. **Analyzes patterns**: Uses Claude to identify potential improvements
+3. **Proposes changes**: Categorizes improvements into:
+   - **Process**: Agentic behaviors (skills, commands, agent scripts)
+   - **Automation**: Non-agentic user tooling (scripts, git hooks)
+   - **Knowledge**: Documentation (READMEs)
+4. **Stores improvements**: Saves proposals to a local SQLite database for review
 
 ## Installation
-
-### Option 1: Claude Code Plugin (Recommended)
-
-```bash
-# In Claude Code
-/plugin marketplace add kamil/reflect
-```
-
-### Option 2: Manual Installation
 
 ```bash
 git clone https://github.com/kamil/reflect ~/Development/reflect
 cd ~/Development/reflect
 ./install.sh
 ```
+
+The install script will:
+- Link the plugin to `~/.claude/plugins/local/reflect`
+- Initialize the SQLite database
 
 Then add to `~/.claude/settings.json`:
 
@@ -50,34 +44,35 @@ Restart Claude Code to load the plugin.
 
 ### Automatic (Default)
 
-Reflection runs automatically in the background when you end a Claude Code session. If improvements are found, you will receive a system notification.
+Reflection runs automatically in the background when you end a Claude Code session via the session-end hook.
 
 ### Manual CLI
-
-Use the `/reflect` command in Claude Code, or run directly:
 
 ```bash
 # Analyze all unreflected sessions
 python3 ~/Development/reflect/scripts/reflection.py reflect --all
 
+# Analyze a specific session
+python3 ~/Development/reflect/scripts/reflection.py reflect --session-id <id>
+
 # List pending improvements
 python3 ~/Development/reflect/scripts/reflection.py list --status pending
 
-# Export an improvement to a markdown file
+# Show improvement details
+python3 ~/Development/reflect/scripts/reflection.py show <id>
+
+# Apply an improvement (writes to target file)
+python3 ~/Development/reflect/scripts/reflection.py apply <id>
+
+# Export an improvement to markdown
 python3 ~/Development/reflect/scripts/reflection.py export <id>
 
-# Start web UI
-python3 ~/Development/reflect/scripts/reflection.py serve
+# Reject an improvement
+python3 ~/Development/reflect/scripts/reflection.py reject <id> [reason]
+
+# Postpone an improvement
+python3 ~/Development/reflect/scripts/reflection.py postpone <id>
 ```
-
-### Web UI
-
-Open `http://localhost:9823` to review improvements:
-
--   **Apply**: Write the improvement to its target file.
--   **Export**: Save the improvement as a markdown file (`improvement-<id>.md`) in your project root for manual processing.
--   **Reject**: Mark as rejected (with optional reason).
--   **Postpone**: Save for later review.
 
 ## Philosophy & Architecture
 
@@ -85,26 +80,21 @@ Open `http://localhost:9823` to review improvements:
 
 Reflect uses a **classifier + specialist** pattern for analysis:
 
-1. **Classifier** (thick agent): Reads full session transcript, identifies improvement opportunities, creates draft recommendations with category assignments
-2. **Specialists** (thin agents): Receive drafts + session context, refine into actionable improvements with execution details
-3. **Executor** (optional): Receives high-confidence improvements and applies them automatically
+1. **Classifier**: Reads full session transcript, detects symptoms (improvement opportunities), and delegates to specialists via Task tool
+2. **Specialists**: Receive symptoms + session context, analyze and produce remedies written directly to `{project}/reflect/` directory
 
 ```
-Session ──▶ Classifier ──▶ Drafts ──▶ ┬── Process Specialist ───┐
-                                      ├── Automation Specialist ──┼──▶ Improvements
-                                      └── Knowledge Specialist ──┘        │
-                                                                          ▼
-                                                              (high confidence only)
-                                                                          │
-                                                                          ▼
-                                                                     Executor
+Session ──▶ Classifier ──▶ ┬── Knowledge Specialist  ───┐
+                           ├── Automation Specialist ────┼──▶ {project}/reflect/*.md
+                           └── Process Specialist ──────┘
 ```
 
 Each specialist receives:
-- Draft recommendation (title, summary, evidence, suggested content)
+
+- Symptom (type, description, evidence, severity, locations)
 - Session context (project path, session ID)
 
-This allows specialists to generate accurate file paths and project-specific improvements.
+Specialists write their remedies as markdown files to the project's `reflect/` directory for later review.
 
 ### Session Lifecycle
 
@@ -137,37 +127,40 @@ Reflect operates on the principle of **Context Saturation Prevention**. We want 
 
 ### Targeting Decision Matrix
 
-| Scope | Target | Context Impact | Example |
-|-------|--------|----------------|---------|
-| Single module | `module` | Minimal | "API endpoints must validate input" |
-| Specific behavior | `project_skill` | On-demand | "Run tests after editing test files" |
-| User-invoked workflow | `project_command` | On-demand | "Interactive release checklist" |
-| Agent helper | `agent_script` | On-demand | "Script to parse test output" |
-| User tooling | `user_script` or `hook` | On-demand | "Pre-commit formatting" |
-| Cross-module pattern | `project_agents` | **Every session** | "Use TypeScript strict mode" |
+| Scope                 | Target                  | Context Impact    | Example                              |
+| --------------------- | ----------------------- | ----------------- | ------------------------------------ |
+| Single module         | `module`                | Minimal           | "API endpoints must validate input"  |
+| Specific behavior     | `project_skill`         | On-demand         | "Run tests after editing test files" |
+| User-invoked workflow | `project_command`       | On-demand         | "Interactive release checklist"      |
+| Agent helper          | `agent_script`          | On-demand         | "Script to parse test output"        |
+| User tooling          | `user_script` or `hook` | On-demand         | "Pre-commit formatting"              |
+| Cross-module pattern  | `project_agents`        | **Every session** | "Use TypeScript strict mode"         |
 
 ### Improvement Types
 
 #### 1. Process (Agentic AI)
+
 Changes to Claude's behavior. We strive to keep these scoped to the project or module.
 
--   `module`: `<project>/<module>/AGENTS.md` (Module-specific rules)
--   `project_skill`: `<project>/.claude/skills/*.md` (Behavior patterns)
--   `project_command`: `<project>/.claude/commands/*.md` (User-invoked workflows)
--   `agent_script`: `<project>/scripts/*` (Agent helper scripts)
--   `project_agents`: `<project>/AGENTS.md` (Project-wide rules - **Use sparingly!**)
+- `module`: `<project>/<module>/AGENTS.md` (Module-specific rules)
+- `project_skill`: `<project>/.claude/skills/*.md` (Behavior patterns)
+- `project_command`: `<project>/.claude/commands/*.md` (User-invoked workflows)
+- `agent_script`: `<project>/scripts/*` (Agent helper scripts)
+- `project_agents`: `<project>/AGENTS.md` (Project-wide rules - **Use sparingly!**)
 
 #### 2. Knowledge (Documentation)
+
 Captures non-obvious context.
 
--   `module_readme`: `<project>/<module>/README.md`
--   `project_readme`: `<project>/README.md`
+- `module_readme`: `<project>/<module>/README.md`
+- `project_readme`: `<project>/README.md`
 
 #### 3. Automation (Non-Agentic)
+
 User tooling that doesn't affect Claude directly.
 
--   `user_script`: `<project>/scripts/*`
--   `hook`: `<project>/.git/hooks/*`
+- `user_script`: `<project>/scripts/*`
+- `hook`: `<project>/.git/hooks/*`
 
 ## CLI Reference
 
@@ -186,15 +179,14 @@ Commands:
   export <id>      Export an improvement to markdown
   reject <id>      Reject an improvement
   postpone <id>    Postpone an improvement
-  serve            Start web UI server (port 9823)
 ```
 
 ## Data & Configuration
 
 All data is stored in `~/.claude/data/`:
--   `claude.db`: SQLite database containing projects, sessions, and improvements.
--   `reflection.lock`: Lock file for concurrency.
--   `reflection.log`: Log file.
+
+- `claude.db`: SQLite database containing projects, sessions, and improvements.
+- `reflection.log`: Log file.
 
 ## Transcript Format
 
@@ -234,6 +226,7 @@ Each improvement generated by specialist agents includes:
 ```
 
 **Action types:**
+
 - `create` - Create a new file (fail if exists)
 - `append` - Add content to end of existing file
 - `replace_section` - Replace a specific section (use markers)
@@ -241,9 +234,8 @@ Each improvement generated by specialist agents includes:
 
 ## Troubleshooting
 
--   **No improvements?** Run `reflection.py reflect --all` to force analysis.
--   **Web UI not starting?** Check if port 9823 is used: `lsof -i :9823`.
--   **Logs**: Check `~/.claude/data/reflection.log` for errors.
+- **No improvements?** Run `reflection.py reflect --all` to force analysis.
+- **Logs**: Check `~/.claude/data/reflection.log` for errors.
 
 ## License
 
