@@ -25,6 +25,7 @@ cd ~/Development/reflect
 ```
 
 The install script will:
+
 - Link the plugin to `~/.claude/plugins/local/reflect`
 - Initialize the SQLite database
 
@@ -142,11 +143,11 @@ Reflect operates on the principle of **Context Saturation Prevention**. We want 
 
 Changes to Claude's behavior. We strive to keep these scoped to the project or module.
 
-- `module`: `<project>/<module>/AGENTS.md` (Module-specific rules)
+- `module`: `<project>/<module>/AGENT.md` (Module-specific rules)
 - `project_skill`: `<project>/.claude/skills/*.md` (Behavior patterns)
 - `project_command`: `<project>/.claude/commands/*.md` (User-invoked workflows)
 - `agent_script`: `<project>/scripts/*` (Agent helper scripts)
-- `project_agents`: `<project>/AGENTS.md` (Project-wide rules - **Use sparingly!**)
+- `project_agents`: `<project>/AGENT.md` (Project-wide rules - **Use sparingly!**)
 
 #### 2. Knowledge (Documentation)
 

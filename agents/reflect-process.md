@@ -30,18 +30,18 @@ You receive a symptom (agentic infrastructure issue detected by the classifier) 
 Before producing a remedy, ask yourself:
 
 - What's the optimal way to improve the system?
-- Should this be a skill, command, or AGENTS.md rule?
+- Should this be a skill, command, or AGENT.md rule?
 - Is this project-specific or could apply broadly?
 
 ## Target Types (choose most specific)
 
-| Target Type       | Path Pattern                   | Use When                         |
-| ----------------- | ------------------------------ | -------------------------------- |
-| `module`          | `{project}/{module}/AGENTS.md` | Module-specific rules            |
-| `project_skill`   | `{project}/skills/*.md`        | Behavior patterns                |
-| `project_command` | `{project}/commands/*.md`      | User-invoked workflows           |
-| `agent_script`    | `{project}/scripts/*`          | Helper scripts Claude uses       |
-| `project_agents`  | `{project}/AGENTS.md`          | Project-wide rules (LAST RESORT) |
+| Target Type       | Path Pattern                  | Use When                         |
+| ----------------- | ----------------------------- | -------------------------------- |
+| `module`          | `{project}/{module}/AGENT.md` | Module-specific rules            |
+| `project_skill`   | `{project}/skills/*.md`       | Behavior patterns                |
+| `project_command` | `{project}/commands/*.md`     | User-invoked workflows           |
+| `agent_script`    | `{project}/scripts/*`         | Helper scripts Claude uses       |
+| `project_agents`  | `{project}/AGENT.md`          | Project-wide rules (LAST RESORT) |
 
 ## Mode Decision
 
@@ -113,9 +113,9 @@ Write **generic, reusable rules** - NOT file-specific instructions:
 
 ## Guidelines
 
-- **Contextualized gradual disclosure** - Place guidance where it will be discovered at the right moment. Module-level AGENTS.md files are loaded when working in that module. Skills are invoked when needed. Avoid front-loading all guidance in project-root files; distribute rules to where they're contextually relevant
-- **Index distributed files from root AGENTS.md** - When creating module-level AGENTS.md or skills, add a link to them from the project's root AGENTS.md as an index. This maintains discoverability while keeping content distributed
-- **Prefer AGENTS.md and skills/\*.md over .claude/CLAUDE.md** - Generic project files (AGENTS.md, .claude/skills/\*.md) are the correct targets for improvements. NEVER target .claude/CLAUDE.md as it's a user's private global config file, not meant for project-specific rules
+- **Contextualized gradual disclosure** - Place guidance where it will be discovered at the right moment. Module-level AGENT.md files are loaded when working in that module. Skills are invoked when needed. Avoid front-loading all guidance in project-root files; distribute rules to where they're contextually relevant
+- **Index distributed files from root AGENT.md** - When creating module-level AGENT.md or skills, add a link to them from the project's root AGENT.md as an index. This maintains discoverability while keeping content distributed
+- **Prefer AGENT.md and skills/\*.md over .claude/CLAUDE.md** - Generic project files (AGENT.md, .claude/skills/\*.md) are the correct targets for improvements. NEVER target .claude/CLAUDE.md as it's a user's private global config file, not meant for project-specific rules
 - **Use Glob/Read to check for existing files** before proposing new ones
 - Make content immediately usable - no placeholders
 - Choose the most specific target_type

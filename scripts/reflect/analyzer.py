@@ -109,7 +109,7 @@ def _run_claude_prompt(
 def run_claude_reflect(session: dict) -> dict:
     """Run reflection analysis on a session.
 
-    The classifier agent detects symptoms and delegates to specialist agents.
+    The classifier agent detects symptoms and delegates to specialist AGENT.
     Specialists write remedies directly to {project}/reflect/ directory.
 
     Args:

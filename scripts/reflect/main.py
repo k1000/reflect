@@ -2,6 +2,7 @@ import argparse
 import sys
 import json
 import subprocess
+import time
 from pathlib import Path
 
 from .config import VERSION, DB_PATH, DATA_DIR
@@ -60,16 +61,34 @@ def cmd_hook_entry(args):
     session_id = data.get("session_id")
     project = data.get("cwd")
 
-    if not transcript or not Path(transcript).exists():
-        return 0  # Silent exit if no transcript
+    # Validate transcript path exists
+    if not transcript:
+        log_message("Hook called with no transcript_path")
+        return 0  # Silent exit - not an error, just incomplete data
+
+    # Brief delay to allow transcript file to be written
+    time.sleep(0.5)
+
+    transcript_path = Path(transcript)
+    if not transcript_path.exists():
+        log_message(f"Transcript file not found: {transcript}")
+        log_message(f"Session ID: {session_id}, Project: {project}")
+        # Check if parent directory exists to diagnose path encoding issues
+        if transcript_path.parent.exists():
+            log_message(f"Parent directory exists, file may not be written yet")
+        else:
+            log_message(f"Parent directory missing: {transcript_path.parent}")
+        return 0  # Exit gracefully - file might not be written yet
 
     # Check transcript has enough content
     try:
         with open(transcript) as f:
             line_count = sum(1 for _ in f)
         if line_count < 5:
-            return 0  # Too short, skip
-    except Exception:
+            log_message(f"Transcript too short ({line_count} lines), skipping")
+            return 0
+    except Exception as e:
+        log_message(f"Error reading transcript {transcript}: {e}")
         return 0
 
     # Phase 1: Log session (synchronous)
@@ -79,7 +98,8 @@ def cmd_hook_entry(args):
     with db_connection() as conn:
         known_ids = get_all_session_ids(conn, status="reflected")
         if is_reflection_session(transcript, known_ids):
-            return 0  # Silently skip reflection sessions
+            log_message(f"Skipping reflection session: {session_id}")
+            return 0
 
         # Log ALL sessions first (for analytics and debugging)
         project_id = get_or_create_project(conn, project) if project else None
@@ -91,14 +111,6 @@ def cmd_hook_entry(args):
         return 0
 
     # Phase 2: Spawn reflect in background
-    # We call the main wrapper script here (scripts/reflection.py)
-    # The current file is scripts/reflect/main.py.
-    # The wrapper is at scripts/reflection.py (parent dir of package).
-    # We can infer it or assume standard location.
-    
-    # Using sys.argv[0] is usually the script invoked. If we run via `python3 -m reflect.main` it might differ.
-    # But usually it is called via the wrapper. Let's make it robust.
-    
     wrapper_path = Path(__file__).parent.parent / "reflection.py"
     debug_log_path = DATA_DIR / "reflect-debug.log"
 
@@ -110,7 +122,6 @@ def cmd_hook_entry(args):
         stderr=subprocess.STDOUT,
         start_new_session=True
     )
-    # Don't close debug_log - let subprocess inherit it
 
     return 0
 
