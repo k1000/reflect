@@ -1,8 +1,0 @@
-{"type":"user","timestamp":"2025-01-17T10:00:00.000Z","content":"Help me refactor the auth module"}
-{"type":"tool_use","timestamp":"2025-01-17T10:00:05.000Z","tool_name":"read","tool_input":{"filePath":"/project/src/auth/index.ts"}}
-{"type":"tool_result","timestamp":"2025-01-17T10:00:05.500Z","tool_name":"read","tool_input":{"filePath":"/project/src/auth/index.ts"},"tool_output":{"preview":"export function login() {}"}}
-{"type":"tool_use","timestamp":"2025-01-17T10:00:10.000Z","tool_name":"edit","tool_input":{"filePath":"/project/src/auth/index.ts","oldString":"export function login() {}","newString":"export async function login(credentials: Credentials): Promise<User> {}"}}
-{"type":"tool_result","timestamp":"2025-01-17T10:00:10.500Z","tool_name":"edit","tool_input":{"filePath":"/project/src/auth/index.ts"},"tool_output":{"success":true}}
-{"type":"user","timestamp":"2025-01-17T10:01:00.000Z","content":"Now run the tests"}
-{"type":"tool_use","timestamp":"2025-01-17T10:01:05.000Z","tool_name":"bash","tool_input":{"command":"npm test"}}
-{"type":"tool_result","timestamp":"2025-01-17T10:01:30.000Z","tool_name":"bash","tool_input":{"command":"npm test"},"tool_output":{"output":"All tests passed","exit":0}}
