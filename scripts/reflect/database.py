@@ -1,6 +1,7 @@
 import sqlite3
 import json
 import hashlib
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from . import config
@@ -24,7 +25,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     tool_count INTEGER DEFAULT 0,
     summary TEXT,
     tools_used TEXT,
-    reflected BOOLEAN DEFAULT FALSE
+    reflect_status TEXT DEFAULT 'pending' CHECK(reflect_status IN ('pending', 'processing', 'reflected'))
 );
 
 CREATE TABLE IF NOT EXISTS improvements (
@@ -53,7 +54,7 @@ CREATE TABLE IF NOT EXISTS improvements (
 
 CREATE INDEX IF NOT EXISTS idx_improvements_status ON improvements(status);
 CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_reflected ON sessions(reflected);
+CREATE INDEX IF NOT EXISTS idx_sessions_reflect_status ON sessions(reflect_status);
 """
 
 # Create unique index separately (IF NOT EXISTS doesn't work well with UNIQUE)
@@ -71,9 +72,74 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def db_connection():
+    """Context manager for database connections."""
+    conn = get_connection()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _migrate_sessions_schema(conn: sqlite3.Connection):
+    """Migrate sessions table from reflected BOOLEAN to reflect_status TEXT."""
+    # Check if old schema exists
+    cursor = conn.execute("PRAGMA table_info(sessions)")
+    columns = {row[1]: row for row in cursor.fetchall()}
+
+    if 'reflected' in columns and 'reflect_status' not in columns:
+        # Old schema detected - migrate
+        # Disable foreign keys during migration
+        conn.executescript("""
+            PRAGMA foreign_keys = OFF;
+            ALTER TABLE sessions RENAME TO sessions_old;
+
+            CREATE TABLE sessions (
+                id TEXT PRIMARY KEY,
+                project_id INTEGER REFERENCES projects(id),
+                transcript_path TEXT,
+                started_at TIMESTAMP,
+                ended_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                duration_seconds INTEGER,
+                message_count INTEGER DEFAULT 0,
+                tool_count INTEGER DEFAULT 0,
+                summary TEXT,
+                tools_used TEXT,
+                reflect_status TEXT DEFAULT 'pending' CHECK(reflect_status IN ('pending', 'processing', 'reflected'))
+            );
+
+            INSERT INTO sessions (id, project_id, transcript_path, started_at, ended_at,
+                                  duration_seconds, message_count, tool_count, summary, tools_used, reflect_status)
+            SELECT id, project_id, transcript_path, started_at, ended_at,
+                   duration_seconds, message_count, tool_count, summary, tools_used,
+                   CASE WHEN reflected = 1 THEN 'reflected' ELSE 'pending' END
+            FROM sessions_old;
+
+            DROP TABLE sessions_old;
+
+            CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id);
+            CREATE INDEX IF NOT EXISTS idx_sessions_reflect_status ON sessions(reflect_status);
+
+            PRAGMA foreign_keys = ON;
+        """)
+        conn.commit()
+
+
 def init_db():
     """Initialize database schema."""
     conn = get_connection()
+
+    # Run migration if needed (before schema creation)
+    try:
+        _migrate_sessions_schema(conn)
+    except sqlite3.OperationalError as e:
+        # Table doesn't exist yet (expected on first run), will be created below
+        if "no such table" not in str(e).lower():
+            # Log unexpected errors
+            from .utils import log_message
+            log_message(f"Migration check failed: {e}")
+
     conn.executescript(SCHEMA)
     try:
         conn.executescript(UNIQUE_INDEX)
@@ -205,19 +271,55 @@ def update_improvement_status(conn: sqlite3.Connection, improvement_id: int,
 
 
 def get_unreflected_sessions(conn: sqlite3.Connection, limit: int = 5) -> list:
-    """Get sessions that haven't been reflected yet."""
+    """Get sessions that are pending reflection."""
     cursor = conn.execute("""
         SELECT s.*, p.path as project_path, p.name as project_name
         FROM sessions s
         LEFT JOIN projects p ON s.project_id = p.id
-        WHERE s.reflected = 0
+        WHERE s.reflect_status = 'pending'
         ORDER BY s.ended_at DESC
         LIMIT ?
     """, (limit,))
     return [dict(row) for row in cursor.fetchall()]
 
 
+def claim_session_for_processing(conn: sqlite3.Connection, session_id: str) -> bool:
+    """Atomically claim a session for processing. Returns True if claimed."""
+    cursor = conn.execute(
+        "UPDATE sessions SET reflect_status = 'processing' WHERE id = ? AND reflect_status = 'pending'",
+        (session_id,)
+    )
+    conn.commit()
+    return cursor.rowcount > 0
+
+
 def mark_session_reflected(conn: sqlite3.Connection, session_id: str) -> None:
     """Mark session as reflected."""
-    conn.execute("UPDATE sessions SET reflected = 1 WHERE id = ?", (session_id,))
+    conn.execute("UPDATE sessions SET reflect_status = 'reflected' WHERE id = ?", (session_id,))
     conn.commit()
+
+
+def get_all_session_ids(conn: sqlite3.Connection, status: str = None) -> set:
+    """Get session IDs, optionally filtered by reflect_status."""
+    if status:
+        cursor = conn.execute("SELECT id FROM sessions WHERE reflect_status = ?", (status,))
+    else:
+        cursor = conn.execute("SELECT id FROM sessions")
+    return {row["id"] for row in cursor.fetchall()}
+
+
+def reset_stale_processing_sessions(conn: sqlite3.Connection, timeout_minutes: int = 10) -> int:
+    """Reset sessions stuck in 'processing' state (e.g., after crash).
+
+    Returns number of sessions reset.
+    """
+    # Sessions that have been processing for longer than timeout_minutes
+    # are considered stale and reset to 'pending'
+    cursor = conn.execute("""
+        UPDATE sessions
+        SET reflect_status = 'pending'
+        WHERE reflect_status = 'processing'
+        AND ended_at < datetime('now', ? || ' minutes')
+    """, (f"-{timeout_minutes}",))
+    conn.commit()
+    return cursor.rowcount

@@ -1,6 +1,5 @@
 """Session analyzer with classifier + specialist architecture."""
 
-import json
 import yaml
 import shutil
 import subprocess
@@ -10,41 +9,29 @@ from .utils import log_message
 from .parser import parse_transcript, format_transcript
 from .config import AGENT_TIMEOUT_CLASSIFY
 
-# Load agent prompts from .claude/agents/*.md files
-# We look for the .claude directory relative to the repository root.
+# Load agent prompts from agents/*.md files
 # This file is in scripts/reflect/analyzer.py
 # Repository root is 2 levels up from scripts directory (scripts/reflect/../../)
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_AGENTS_DIR = _REPO_ROOT / ".claude" / "agents"
+_AGENTS_DIR = _REPO_ROOT / "agents"
 
 
 def _load_agent_prompt(name: str) -> str:
-    """Load agent prompt from .claude/agents/reflect-{name}.md"""
+    """Load agent prompt from agents/reflect-{name}.md"""
     path = _AGENTS_DIR / f"reflect-{name}.md"
     if not path.exists():
-        # Fallback for when installed as a package without the full repo
-        # Try to find relative to user's home directory if standard location
-        path = Path.home() / ".claude" / "agents" / f"reflect-{name}.md"
-
-    if not path.exists():
-        log_message(f"Agent prompt not found: {path} (and fallback)")
+        log_message(f"Agent prompt not found: {path}")
         return ""
 
     content = path.read_text()
 
-    # Strip YAML frontmatter (--- block at start) to avoid CLI parsing issues
+    # Strip YAML frontmatter if present
     if content.startswith("---"):
-        # Find the closing ---
-        end_idx = content.find("---", 3)
-        if end_idx != -1:
-            content = content[end_idx + 3:].lstrip()
+        parts = content.split("---", 2)
+        if len(parts) >= 3:
+            content = parts[2].lstrip()
 
     return content
-
-
-def _check_claude_cli() -> bool:
-    """Check if claude CLI is available."""
-    return shutil.which("claude") is not None
 
 
 def _run_claude_prompt(
@@ -61,7 +48,7 @@ def _run_claude_prompt(
         tools: List of tool names to enable (e.g., ["Read", "Glob", "Grep"])
         working_dir: Working directory for tool access
     """
-    if not _check_claude_cli():
+    if not shutil.which("claude"):
         log_message("Claude CLI not found in PATH")
         return {}
 
@@ -88,31 +75,21 @@ def _run_claude_prompt(
             return {}
 
         output = result.stdout.strip()
-
-        # Extract YAML between --- markers
-        yaml_match = re.search(r'^---\s*\n(.*?)\n---\s*$', output, re.DOTALL | re.MULTILINE)
-        if yaml_match:
-            yaml_content = yaml_match.group(1).strip()
-        else:
-            # Try to find YAML in markdown code block
-            code_match = re.search(r'```(?:yaml)?\s*\n(.*?)\n```', output, re.DOTALL)
-            if code_match:
-                yaml_content = code_match.group(1).strip()
-            else:
-                yaml_content = output
-
-        # Handle empty response
-        if not yaml_content or yaml_content == "":
+        if not output:
             return {"improvements": []}
+
+        # Extract YAML: try --- markers, then code blocks, then raw
+        yaml_content = output
+        if match := re.search(r'^---\s*\n(.*?)\n---\s*$', output, re.DOTALL | re.MULTILINE):
+            yaml_content = match.group(1).strip()
+        elif match := re.search(r'```(?:yaml)?\s*\n(.*?)\n```', output, re.DOTALL):
+            yaml_content = match.group(1).strip()
 
         try:
             parsed = yaml.safe_load(yaml_content)
-            # Wrap list in dict if needed
             if isinstance(parsed, list):
                 return {"improvements": parsed}
-            elif parsed is None:
-                return {"improvements": []}
-            return parsed
+            return parsed if parsed else {"improvements": []}
         except yaml.YAMLError as e:
             log_message(f"YAML parse error: {e}")
             log_message(f"Raw output (first 1000 chars): {output[:1000]}")
@@ -129,69 +106,45 @@ def _run_claude_prompt(
         return {}
 
 
-def _analyze_session(session: dict) -> dict:
-    """Analyze session and return improvements.
+def run_claude_reflect(session: dict) -> dict:
+    """Run reflection analysis on a session.
+
+    The classifier agent detects symptoms and delegates to specialist agents.
+    Specialists write remedies directly to {project}/reflect/ directory.
+
+    Args:
+        session: Session data dict with id, project_path, tools_used, etc.
 
     Returns:
-        Dict with "improvements" list
+        Dict with status information
     """
-    # Extract transcript content for classifier
-    transcript_path = session.get("transcript_path")
-    transcript_content = ""
+    log_message(f"Session {session.get('id')}: Running classifier (agentic mode)...")
 
-    if transcript_path:
+    # Extract transcript content
+    transcript_content = ""
+    if transcript_path := session.get("transcript_path"):
         content = parse_transcript(transcript_path, extract_content=True)
         if content.get("transcript"):
             transcript_content = format_transcript(content["transcript"])
 
+    # Build classifier prompt
     prompt = _load_agent_prompt("classifier").format(
         session_id=session.get("id", "unknown"),
         project_path=session.get("project_path", "unknown"),
         tools_json=session.get("tools_used", "[]"),
         message_count=session.get("message_count", 0),
         tool_count=session.get("tool_count", 0),
-        transcript=transcript_content if transcript_path else "(no transcript)",
+        transcript=transcript_content or "(no transcript)",
     )
 
+    # Run classifier (spawns specialists via Task tool)
     project_path = session.get("project_path", "unknown")
-    return _run_claude_prompt(
+    _run_claude_prompt(
         prompt,
         timeout=AGENT_TIMEOUT_CLASSIFY,
-        tools=["Task", "Read", "Glob", "Grep"],
+        tools=["Task", "Read", "Glob", "Grep", "Write"],
         working_dir=project_path if project_path != "unknown" else None,
     )
 
-
-
-
-def run_claude_reflect(
-    session: dict,
-    conn=None,
-    on_improvement=None,
-) -> dict:
-    """Run reflection analysis on a session.
-
-    Args:
-        session: Session data dict with id, project_path, tools_used, etc.
-        conn: Database connection (for direct insertion).
-        on_improvement: Callback(conn, improvement, session) for each improvement.
-
-    Returns:
-        Dict with "improvements" list (empty if callback was used)
-    """
-    log_message(f"Session {session.get('id')}: Running classifier...")
-    result = _analyze_session(session)
-
-    improvements = result.get("improvements", [])
-    if not improvements:
-        log_message(f"Session {session.get('id')}: No improvements found")
-        return {"improvements": []}
-
-    log_message(f"Session {session.get('id')}: {len(improvements)} improvements")
-
-    if on_improvement and conn:
-        for improvement in improvements:
-            on_improvement(conn, improvement, session)
-        return {"improvements": []}
-
-    return {"improvements": improvements}
+    log_message(f"Session {session.get('id')}: Reflection complete")
+    return {"status": "complete"}

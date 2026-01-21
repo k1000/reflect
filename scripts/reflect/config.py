@@ -6,25 +6,23 @@ VERSION = "1.0.0"
 # Paths
 DATA_DIR = Path.home() / ".claude" / "data"
 DB_PATH = DATA_DIR / "claude.db"
-LOCK_PATH = DATA_DIR / "reflection.lock"
 LOG_PATH = DATA_DIR / "reflection.log"
 
 # Timeouts
-LOCK_TIMEOUT = 10  # seconds
 SQLITE_TIMEOUT = 5000  # milliseconds
 
 # Agent configuration
 AGENT_TIMEOUT_CLASSIFY = 180  # seconds for classifier (calls specialists via Task)
 
+# Reflection eligibility thresholds
+MIN_USER_MESSAGES = 1
+MIN_TOTAL_MESSAGES = 2
+MIN_TOOL_CALL_RATIO = 0.3
+
 
 def get_plugin_root() -> Path:
-    """Get plugin root from env or script location."""
+    """Get plugin root from env or infer from script location."""
     if "CLAUDE_PLUGIN_ROOT" in os.environ:
         return Path(os.environ["CLAUDE_PLUGIN_ROOT"])
-    # Fallback: script is in scripts/reflect/, so parent.parent is plugin root
-    # Adjusting logic for new package structure: scripts/reflect/config.py
-    # This file is in scripts/reflect/config.py
-    # Original script was in scripts/reflection.py
-    # So assuming we run from scripts/reflection.py (wrapper), __file__ there is scripts/reflection.py
-    # Here __file__ is scripts/reflect/config.py. Parent is scripts/reflect. Parent.parent is scripts. Parent.parent.parent is root.
+    # scripts/reflect/config.py -> scripts/reflect -> scripts -> root
     return Path(__file__).parent.parent.parent

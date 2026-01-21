@@ -1,4 +1,7 @@
 import json
+from pathlib import Path
+from . import config
+from .utils import log_message
 
 def parse_transcript(path: str, extract_content: bool = False) -> dict:
     """Parse JSONL transcript and extract stats.
@@ -125,14 +128,52 @@ def format_transcript(transcript: list, limit: int = 50) -> str:
         entry_type = entry.get("type")
         if entry_type == "user":
             msg_num += 1
-            lines.append(f"\n[USER {msg_num}] {entry.get('content', '')[:400]}")
+            content = entry.get("content", "")[:400]
+            lines.append(f"\n[USER {msg_num}] {content}")
         elif entry_type == "tool":
             inp = entry.get("input", {})
-            if isinstance(inp, dict):
-                summary = inp.get("command") or inp.get("prompt") or inp.get("pattern") or inp.get("file_path") or str(inp)[:80]
-            else:
-                summary = str(inp)[:80]
-            lines.append(f"  → {entry.get('tool', '')}: {str(summary).replace(chr(10), ' ')[:80]}")
+            summary = (
+                inp.get("command") or inp.get("prompt") or
+                inp.get("pattern") or inp.get("file_path") or str(inp)
+            )[:80] if isinstance(inp, dict) else str(inp)[:80]
+            lines.append(f"  → {entry.get('tool', '')}: {summary.replace(chr(10), ' ')}")
         elif entry_type == "error":
-            lines.append(f"  ✗ ERROR: {entry.get('content', '').replace(chr(10), ' ')[:100]}")
+            error = entry.get("content", "").replace(chr(10), " ")[:100]
+            lines.append(f"  ✗ ERROR: {error}")
     return "\n".join(lines)
+
+
+def is_reflection_session(transcript_path: str, known_session_ids: set) -> bool:
+    """Check if session is reflection-related (mentions /reflect/ or known session IDs)."""
+    try:
+        content = Path(transcript_path).read_text()
+        if '/reflect/' in content:
+            return True
+        return any(session_id in content for session_id in known_session_ids)
+    except FileNotFoundError:
+        return False
+    except Exception as e:
+        log_message(f"Error checking reflection session: {e}")
+        return False
+
+
+def is_session_eligible_for_reflection(message_count: int, tool_count: int) -> bool:
+    """
+    Check if session has sufficient context for meaningful reflection.
+    Filters out tool-only sessions that lack user interaction.
+    """
+    # Must have at least 1 user message (filters pure automation)
+    if message_count < config.MIN_USER_MESSAGES:
+        return False
+
+    # Must have meaningful exchange (not just a single message)
+    if message_count < config.MIN_TOTAL_MESSAGES:
+        return False
+
+    # For tool-heavy sessions, require proportional conversation
+    if tool_count > 10:
+        ratio = message_count / tool_count
+        if ratio < config.MIN_TOOL_CALL_RATIO:
+            return False
+
+    return True

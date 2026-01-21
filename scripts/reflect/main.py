@@ -4,16 +4,16 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import config
 from .config import VERSION, DB_PATH, DATA_DIR
 from .database import (
-    init_db, get_connection, get_or_create_project,
+    init_db, get_connection, db_connection, get_or_create_project,
     insert_session, get_unreflected_sessions, mark_session_reflected,
+    claim_session_for_processing, reset_stale_processing_sessions,
     insert_improvement, get_improvements, get_improvement,
-    update_improvement_status
+    update_improvement_status, get_all_session_ids
 )
-from .parser import parse_transcript
-from .utils import acquire_lock, release_lock, log_message, notify
+from .parser import parse_transcript, is_reflection_session, is_session_eligible_for_reflection
+from .utils import log_message
 from .analyzer import run_claude_reflect
 from .improver import apply_improvement, export_improvement
 
@@ -39,10 +39,9 @@ def cmd_log(args):
 
     stats = parse_transcript(transcript)
 
-    conn = get_connection()
-    project_id = get_or_create_project(conn, project) if project else None
-    insert_session(conn, session_id, project_id, transcript, stats)
-    conn.close()
+    with db_connection() as conn:
+        project_id = get_or_create_project(conn, project) if project else None
+        insert_session(conn, session_id, project_id, transcript, stats)
 
     print(f"Logged session {session_id}: {stats['message_count']} messages, {stats['tool_count']} tools")
     return 0
@@ -75,10 +74,21 @@ def cmd_hook_entry(args):
 
     # Phase 1: Log session (synchronous)
     stats = parse_transcript(transcript)
-    conn = get_connection()
-    project_id = get_or_create_project(conn, project) if project else None
-    insert_session(conn, session_id, project_id, transcript, stats)
-    conn.close()
+
+    # Check if this is a reflection session (skip entirely if so)
+    with db_connection() as conn:
+        known_ids = get_all_session_ids(conn, status="reflected")
+        if is_reflection_session(transcript, known_ids):
+            return 0  # Silently skip reflection sessions
+
+        # Log ALL sessions first (for analytics and debugging)
+        project_id = get_or_create_project(conn, project) if project else None
+        insert_session(conn, session_id, project_id, transcript, stats)
+
+    # Check if session has enough content for meaningful reflection
+    if not is_session_eligible_for_reflection(stats['message_count'], stats['tool_count']):
+        log_message(f"Session logged but skipped for reflection: {stats['message_count']} messages, {stats['tool_count']} tools")
+        return 0
 
     # Phase 2: Spawn reflect in background
     # We call the main wrapper script here (scripts/reflection.py)
@@ -90,26 +100,28 @@ def cmd_hook_entry(args):
     # But usually it is called via the wrapper. Let's make it robust.
     
     wrapper_path = Path(__file__).parent.parent / "reflection.py"
-    
-    debug_log = open(config.DATA_DIR / "reflect-debug.log", "a")
+    debug_log_path = DATA_DIR / "reflect-debug.log"
+
+    # Open without context manager - subprocess inherits file descriptor
+    debug_log = open(debug_log_path, "a")
     subprocess.Popen(
         [sys.executable, str(wrapper_path), "reflect", "--session-id", session_id],
         stdout=debug_log,
         stderr=subprocess.STDOUT,
         start_new_session=True
     )
+    # Don't close debug_log - let subprocess inherit it
 
     return 0
 
 
 def cmd_reflect(args):
     """Run reflection analysis on session(s)."""
-    if not acquire_lock():
-        print("Another reflect process is running", file=sys.stderr)
-        return 1
-
-    try:
-        conn = get_connection()
+    with db_connection() as conn:
+        # Reset any stale sessions stuck in 'processing' (e.g., after crash)
+        stale_count = reset_stale_processing_sessions(conn)
+        if stale_count:
+            print(f"Reset {stale_count} stale processing session(s)")
 
         if args.session_id:
             # Reflect on specific session
@@ -131,61 +143,18 @@ def cmd_reflect(args):
             print("No sessions to reflect on")
             return 0
 
-        total_improvements = 0
-        exported_files = []
-
-        def on_improvement(conn, imp, session):
-            """Callback: insert and auto-export each improvement."""
-            nonlocal total_improvements
-            imp_id = insert_improvement(
-                conn, imp,
-                session_id=session["id"],
-                project_id=session.get("project_id")
-            )
-            if imp_id > 0:
-                total_improvements += 1
-                print(f"  + {imp['title']} ({imp['type']})")
-                # Auto-export to project directory
-                success, _, filepath = export_improvement(conn, imp_id)
-                if success and filepath:
-                    project_path = session.get("project_path", "")
-                    if project_path:
-                        rel_path = str(Path(filepath).relative_to(project_path))
-                    else:
-                        rel_path = filepath
-                    exported_files.append(rel_path)
-
         for session in sessions:
+            # Try to claim this session for processing (prevents duplicates)
+            if not claim_session_for_processing(conn, session["id"]):
+                print(f"Session {session['id']} already being processed, skipping")
+                continue
+
             print(f"Analyzing session {session['id']}...")
-            use_specialists = not getattr(args, 'legacy', False)
-
-            if use_specialists:
-                # Specialists submit their own improvements via callback
-                run_claude_reflect(
-                    session,
-                    use_specialists=True,
-                    conn=conn,
-                    on_improvement=on_improvement,
-                )
-            else:
-                # Legacy mode: collect and insert
-                result = run_claude_reflect(session, use_specialists=False)
-                for imp in result.get("improvements", []):
-                    on_improvement(conn, imp, session)
-
+            run_claude_reflect(session)
             mark_session_reflected(conn, session["id"])
 
-        conn.close()
-
-        if total_improvements > 0 and exported_files:
-            # Notify with relative path of first exported file
-            notify("Reflect", f"{total_improvements} new improvements", exported_files[0])
-
-        print(f"\n{total_improvements} improvements added")
-        return 0
-
-    finally:
-        release_lock()
+        print(f"\nReflection complete for {len(sessions)} session(s)")
+    return 0
 
 
 def cmd_add(args):
@@ -198,14 +167,13 @@ def cmd_add(args):
 
     improvements = data.get("improvements", [data] if "type" in data else [])
 
-    conn = get_connection()
-    added = 0
-    for imp in improvements:
-        imp_id = insert_improvement(conn, imp)
-        if imp_id > 0:
-            added += 1
-            print(f"Added: {imp.get('title', 'Untitled')} (id={imp_id})")
-    conn.close()
+    with db_connection() as conn:
+        added = 0
+        for imp in improvements:
+            imp_id = insert_improvement(conn, imp)
+            if imp_id > 0:
+                added += 1
+                print(f"Added: {imp.get('title', 'Untitled')} (id={imp_id})")
 
     print(f"\n{added} improvements added")
     return 0
@@ -213,9 +181,8 @@ def cmd_add(args):
 
 def cmd_list(args):
     """List improvements."""
-    conn = get_connection()
-    improvements = get_improvements(conn, args.status)
-    conn.close()
+    with db_connection() as conn:
+        improvements = get_improvements(conn, args.status)
 
     if not improvements:
         print("No improvements found")
@@ -231,9 +198,8 @@ def cmd_list(args):
 
 def cmd_show(args):
     """Show improvement details."""
-    conn = get_connection()
-    imp = get_improvement(conn, args.id)
-    conn.close()
+    with db_connection() as conn:
+        imp = get_improvement(conn, args.id)
 
     if not imp:
         print(f"Improvement {args.id} not found", file=sys.stderr)
@@ -254,9 +220,8 @@ def cmd_show(args):
 
 def cmd_apply(args):
     """Apply an improvement."""
-    conn = get_connection()
-    success, message = apply_improvement(conn, args.id)
-    conn.close()
+    with db_connection() as conn:
+        success, message = apply_improvement(conn, args.id)
 
     if success:
         print(f"✓ {message}")
@@ -268,9 +233,8 @@ def cmd_apply(args):
 
 def cmd_export(args):
     """Export an improvement."""
-    conn = get_connection()
-    success, message, filepath = export_improvement(conn, args.id)
-    conn.close()
+    with db_connection() as conn:
+        success, message, filepath = export_improvement(conn, args.id)
 
     if success:
         print(f"✓ {message}: {filepath}")
@@ -282,9 +246,8 @@ def cmd_export(args):
 
 def cmd_reject(args):
     """Reject an improvement."""
-    conn = get_connection()
-    success = update_improvement_status(conn, args.id, "rejected", args.reason)
-    conn.close()
+    with db_connection() as conn:
+        success = update_improvement_status(conn, args.id, "rejected", args.reason)
 
     if success:
         print(f"✓ Rejected improvement {args.id}")
@@ -296,9 +259,8 @@ def cmd_reject(args):
 
 def cmd_postpone(args):
     """Postpone an improvement."""
-    conn = get_connection()
-    success = update_improvement_status(conn, args.id, "postponed")
-    conn.close()
+    with db_connection() as conn:
+        success = update_improvement_status(conn, args.id, "postponed")
 
     if success:
         print(f"✓ Postponed improvement {args.id}")
@@ -334,7 +296,6 @@ def main():
     p_reflect = subparsers.add_parser("reflect", help="Run reflection analysis")
     p_reflect.add_argument("--session-id", help="Specific session to reflect on")
     p_reflect.add_argument("--all", action="store_true", help="Reflect on all unreflected sessions")
-    p_reflect.add_argument("--legacy", action="store_true", help="Use legacy single-prompt analysis")
 
     # add
     p_add = subparsers.add_parser("add", help="Add improvements from JSON")
