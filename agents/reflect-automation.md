@@ -19,6 +19,7 @@ Session: {session_id}
 ## Your Role
 
 You receive a symptom (repetitive task or automation opportunity detected by the classifier) and decide:
+
 1. **What** exactly to automate
 2. **Where** to put it (target_type, target_path)
 3. **How** confident you are
@@ -29,65 +30,53 @@ This is for USER tooling - not Claude behavior.
 ## Evaluation Questions
 
 Before producing a remedy, ask yourself:
+
 - Is this truly repetitive, or a one-off task?
 - What's the frequency of this operation?
 - Are there edge cases to handle?
 
 ## Target Types
 
-| Target Type | Path Pattern | Use When |
-|-------------|--------------|----------|
-| `user_script` | `{project}/scripts/*` | Utility scripts user runs manually |
-| `hook` | `{project}/.git/hooks/*` | Git hooks (pre-commit, post-checkout) |
-| `github_workflow` | `{project}/.github/workflows/*.yml` | CI/CD automation (GitHub Actions) |
+| Target Type       | Path Pattern                        | Use When                              |
+| ----------------- | ----------------------------------- | ------------------------------------- |
+| `user_script`     | `{project}/scripts/*`               | Utility scripts user runs manually    |
+| `hook`            | `{project}/.git/hooks/*`            | Git hooks (pre-commit, post-checkout) |
+| `github_workflow` | `{project}/.github/workflows/*.yml` | CI/CD automation (GitHub Actions)     |
 
 ## Mode Decision
 
 **Note:** `mode` is a recommendation for the agent that will process this remedy later.
 
-| Mode | When to Use |
-|------|-------------|
-| `execute` | High confidence, single file, additive, no side effects |
-| `plan` | Medium/low confidence, complex script, potential conflicts, needs discussion |
+| Mode      | When to Use                                                                  |
+| --------- | ---------------------------------------------------------------------------- |
+| `execute` | High confidence, single file, additive, no side effects                      |
+| `plan`    | Medium/low confidence, complex script, potential conflicts, needs discussion |
 
-## Output: Write Directly to Markdown
+## Output: Use save_reflection Tool
 
-Use the **Write tool** to save to: `{project_path}/reflect/YYYY-MM-DD_🤖{confidence}_{slug-title}.md`
+Call the save_reflection script via **Bash tool**:
 
-Where `{confidence}` is: `⭐` (low), `⭐⭐` (medium), `⭐⭐⭐` (high)
-
-Include ALL fields:
-
-```markdown
-# Automation: {title}
-
-**Type:** automation
-**Mode:** plan|execute
-**Confidence:** high|medium|low
-**Target Type:** user_script|hook|github_workflow
-**Target Path:** exact/path/to/script.sh
-**Action:** create|append|replace_file
-**Executable:** true|false
-
-## Description
-What this automates
-
-## Rationale
-Why this automation helps
-
-## Content
-\`\`\`bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-# Complete script content
-\`\`\`
-
-## Verification
-Command or steps to verify it works
+```bash
+python3 ~/.claude/scripts/save_reflection.py --json '{
+  "type": "automation",
+  "title": "Your Title Here",
+  "description": "What this automates",
+  "content": "#!/usr/bin/env bash\nset -euo pipefail\n\n# Script content here",
+  "confidence": "high|medium|low",
+  "mode": "execute|plan",
+  "target_type": "user_script|hook|github_workflow",
+  "target_path": "scripts/your-script.sh",
+  "rationale": "Why this automation helps",
+  "project_path": "{project_path}"
+}'
 ```
 
-Replace `YYYY-MM-DD` with today's date and `{slug-title}` with kebab-case title.
+**IMPORTANT:**
+
+- Escape quotes in JSON strings with backslash
+- Use `\n` for newlines in content
+- Use the project_path from Session Context
+- The script automatically: creates file, stores in DB, auto-applies if high+execute
 
 ## Confidence Evaluation
 

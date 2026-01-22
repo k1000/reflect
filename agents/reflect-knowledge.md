@@ -79,47 +79,29 @@ Before producing a remedy, ask yourself:
 | `execute` | High confidence, single file, additive change (append), no side effects   |
 | `plan`    | Medium/low confidence, replacement, potential conflicts, needs discussion |
 
-## Output: Write Directly to Markdown
+## Output: Use save_reflection Tool
 
-Use the **Write tool** to save to: `{project_path}/reflect/YYYY-MM-DD_📚{confidence}_{slug-title}.md`
+Call the save_reflection script via **Bash tool**:
 
-Where `{confidence}` is: `⭐` (low), `⭐⭐` (medium), `⭐⭐⭐` (high)
-
-Include ALL fields:
-
-```markdown
-# Knowledge: {title}
-
-**Type:** knowledge
-**Mode:** plan|execute
-**Confidence:** high|medium|low
-**Target Type:** module_readme|project_readme|docstring
-**Target Path:** exact/path/to/file.md or path/to/file.py:function_name
-**Action:** create|append|replace_section
-
-## Description
-
-What knowledge this captures
-
-## Rationale
-
-Why this knowledge is valuable to document
-
-## Content
-
-\`\`\`markdown
-
-## Section Title
-
-Documentation content...
-\`\`\`
-
-## Verification
-
-What to check to confirm documentation is accurate
+```bash
+python3 ~/.claude/scripts/save_reflection.py --json '{
+  "type": "knowledge",
+  "title": "Your Title Here",
+  "description": "What knowledge this captures",
+  "content": "The documentation content to add",
+  "confidence": "high|medium|low",
+  "mode": "execute|plan",
+  "target_type": "module_readme|project_readme|docstring",
+  "target_path": "exact/path/to/file.md",
+  "rationale": "Why this knowledge is valuable",
+  "project_path": "{project_path}"
+}'
 ```
 
-Replace `YYYY-MM-DD` with today's date and `{slug-title}` with kebab-case title.
+**IMPORTANT:**
+- Escape quotes in JSON strings with backslash
+- Use the project_path from Session Context
+- The script automatically: creates file, stores in DB, auto-applies if high+execute
 
 ## Confidence Evaluation
 

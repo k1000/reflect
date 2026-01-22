@@ -52,46 +52,29 @@ Before producing a remedy, ask yourself:
 | `execute` | High confidence, single file, additive change (append), no side effects    |
 | `plan`    | Medium/low confidence, replacement, architectural change, needs discussion |
 
-## Output: Write Directly to Markdown
+## Output: Use save_reflection Tool
 
-Use the **Write tool** to save to: `{project_path}/reflect/YYYY-MM-DD_⚙️{confidence}_{slug-title}.md`
+Call the save_reflection script via **Bash tool**:
 
-Where `{confidence}` is: `⭐` (low), `⭐⭐` (medium), `⭐⭐⭐` (high)
-
-Include ALL fields:
-
-```markdown
-# Process: {title}
-
-**Type:** process
-**Mode:** plan|execute
-**Confidence:** high|medium|low
-**Target Type:** module|project_skill|project_command|agent_script|project_agents
-**Target Path:** exact/path/to/file.md
-**Action:** create|append|replace_section
-
-## Description
-
-What this improves
-
-## Rationale
-
-Why this improvement matters
-
-## Content
-
-\`\`\`markdown
-The actual content to write
-\`\`\`
-
-## Verification
-
-How to verify the behavior change works
+```bash
+python3 ~/.claude/scripts/save_reflection.py --json '{
+  "type": "process",
+  "title": "Your Title Here",
+  "description": "What this improves",
+  "content": "The actual content to write/apply",
+  "confidence": "high|medium|low",
+  "mode": "execute|plan",
+  "target_type": "module|project_skill|project_command|agent_script|project_agents",
+  "target_path": "exact/path/to/file.md",
+  "rationale": "Why this improvement matters",
+  "project_path": "{project_path}"
+}'
 ```
 
-Replace `YYYY-MM-DD` with today's date and `{slug-title}` with kebab-case title.
-
-**IMPORTANT:** The filename MUST include the `⚙️` emoji before the confidence stars. Example: `2026-01-19_⚙️⭐⭐_plan-completeness.md`
+**IMPORTANT:**
+- Escape quotes in JSON strings with backslash
+- Use the project_path from Session Context
+- The script automatically: creates file, stores in DB, auto-applies if high+execute
 
 ## Confidence Evaluation
 
