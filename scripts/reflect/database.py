@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS improvements (
     description TEXT,
     content TEXT NOT NULL,
     confidence TEXT CHECK(confidence IN ('high', 'medium', 'low')) NOT NULL,
+    mode TEXT CHECK(mode IN ('execute', 'plan')),
     status TEXT DEFAULT 'pending' CHECK(status IN ('pending', 'postponed', 'applied', 'rejected')),
     target_type TEXT CHECK(target_type IN (
         'module', 'project_agents', 'project_skill', 'project_command',
@@ -126,6 +127,16 @@ def _migrate_sessions_schema(conn: sqlite3.Connection):
         conn.commit()
 
 
+def _migrate_improvements_add_mode(conn: sqlite3.Connection):
+    """Add mode column to improvements table if missing."""
+    cursor = conn.execute("PRAGMA table_info(improvements)")
+    columns = {row[1] for row in cursor.fetchall()}
+
+    if 'mode' not in columns:
+        conn.execute("ALTER TABLE improvements ADD COLUMN mode TEXT CHECK(mode IN ('execute', 'plan'))")
+        conn.commit()
+
+
 def init_db():
     """Initialize database schema."""
     conn = get_connection()
@@ -133,18 +144,21 @@ def init_db():
     # Run migration if needed (before schema creation)
     try:
         _migrate_sessions_schema(conn)
-    except sqlite3.OperationalError as e:
-        # Table doesn't exist yet (expected on first run), will be created below
-        if "no such table" not in str(e).lower():
-            # Log unexpected errors
-            from .utils import log_message
-            log_message(f"Migration check failed: {e}")
+    except sqlite3.OperationalError:
+        pass  # Table doesn't exist yet, will be created below
 
     conn.executescript(SCHEMA)
     try:
         conn.executescript(UNIQUE_INDEX)
     except sqlite3.OperationalError:
         pass  # Index already exists
+
+    # Run improvements migration
+    try:
+        _migrate_improvements_add_mode(conn)
+    except sqlite3.OperationalError:
+        pass  # Table doesn't exist yet
+
     conn.commit()
     conn.close()
 
@@ -203,8 +217,8 @@ def insert_improvement(conn: sqlite3.Connection, improvement: dict,
         cursor = conn.execute("""
             INSERT INTO improvements (
                 session_id, project_id, type, title, description, content,
-                confidence, target_type, target_path, rationale, content_hash
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                confidence, mode, target_type, target_path, rationale, content_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             session_id,
             project_id,
@@ -213,6 +227,7 @@ def insert_improvement(conn: sqlite3.Connection, improvement: dict,
             improvement.get("description"),
             improvement["content"],
             improvement["confidence"],
+            improvement.get("mode"),
             improvement.get("target_type"),
             improvement.get("target_path"),
             improvement.get("rationale"),
@@ -306,20 +321,3 @@ def get_all_session_ids(conn: sqlite3.Connection, status: str = None) -> set:
     else:
         cursor = conn.execute("SELECT id FROM sessions")
     return {row["id"] for row in cursor.fetchall()}
-
-
-def reset_stale_processing_sessions(conn: sqlite3.Connection, timeout_minutes: int = 10) -> int:
-    """Reset sessions stuck in 'processing' state (e.g., after crash).
-
-    Returns number of sessions reset.
-    """
-    # Sessions that have been processing for longer than timeout_minutes
-    # are considered stale and reset to 'pending'
-    cursor = conn.execute("""
-        UPDATE sessions
-        SET reflect_status = 'pending'
-        WHERE reflect_status = 'processing'
-        AND ended_at < datetime('now', ? || ' minutes')
-    """, (f"-{timeout_minutes}",))
-    conn.commit()
-    return cursor.rowcount
