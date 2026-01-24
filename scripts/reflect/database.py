@@ -25,7 +25,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     tool_count INTEGER DEFAULT 0,
     summary TEXT,
     tools_used TEXT,
-    reflect_status TEXT DEFAULT 'pending' CHECK(reflect_status IN ('pending', 'processing', 'reflected'))
+    reflect_status TEXT DEFAULT 'pending' CHECK(reflect_status IN ('pending', 'processing', 'reflected')),
+    context_chars INTEGER DEFAULT 0,
+    estimated_tokens INTEGER DEFAULT 0,
+    error_count INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS improvements (
@@ -127,14 +130,37 @@ def _migrate_sessions_schema(conn: sqlite3.Connection):
         conn.commit()
 
 
+def _add_columns_if_missing(conn: sqlite3.Connection, table: str, columns: list[tuple[str, str]]):
+    """Add columns to table if they don't exist.
+
+    Args:
+        conn: Database connection
+        table: Table name
+        columns: List of (column_name, column_definition) tuples
+    """
+    cursor = conn.execute(f"PRAGMA table_info({table})")
+    existing = {row[1] for row in cursor.fetchall()}
+
+    for column_name, definition in columns:
+        if column_name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column_name} {definition}")
+    conn.commit()
+
+
 def _migrate_improvements_add_mode(conn: sqlite3.Connection):
     """Add mode column to improvements table if missing."""
-    cursor = conn.execute("PRAGMA table_info(improvements)")
-    columns = {row[1] for row in cursor.fetchall()}
+    _add_columns_if_missing(conn, 'improvements', [
+        ('mode', "TEXT CHECK(mode IN ('execute', 'plan'))")
+    ])
 
-    if 'mode' not in columns:
-        conn.execute("ALTER TABLE improvements ADD COLUMN mode TEXT CHECK(mode IN ('execute', 'plan'))")
-        conn.commit()
+
+def _migrate_sessions_add_metrics(conn: sqlite3.Connection):
+    """Add context_chars, estimated_tokens, error_count columns if missing."""
+    _add_columns_if_missing(conn, 'sessions', [
+        ('context_chars', 'INTEGER DEFAULT 0'),
+        ('estimated_tokens', 'INTEGER DEFAULT 0'),
+        ('error_count', 'INTEGER DEFAULT 0'),
+    ])
 
 
 def init_db():
@@ -156,6 +182,12 @@ def init_db():
     # Run improvements migration
     try:
         _migrate_improvements_add_mode(conn)
+    except sqlite3.OperationalError:
+        pass  # Table doesn't exist yet
+
+    # Run sessions metrics migration
+    try:
+        _migrate_sessions_add_metrics(conn)
     except sqlite3.OperationalError:
         pass  # Table doesn't exist yet
 
@@ -186,13 +218,17 @@ def insert_session(conn: sqlite3.Connection, session_id: str, project_id: int,
     """Insert or update session record."""
     conn.execute("""
         INSERT INTO sessions (id, project_id, transcript_path, started_at, ended_at,
-                            message_count, tool_count, tools_used)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            message_count, tool_count, tools_used,
+                            context_chars, estimated_tokens, error_count)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             transcript_path = excluded.transcript_path,
             message_count = excluded.message_count,
             tool_count = excluded.tool_count,
-            tools_used = excluded.tools_used
+            tools_used = excluded.tools_used,
+            context_chars = excluded.context_chars,
+            estimated_tokens = excluded.estimated_tokens,
+            error_count = excluded.error_count
     """, (
         session_id,
         project_id,
@@ -201,7 +237,10 @@ def insert_session(conn: sqlite3.Connection, session_id: str, project_id: int,
         stats.get("ended_at"),
         stats.get("message_count", 0),
         stats.get("tool_count", 0),
-        json.dumps(stats.get("tools_used", []))
+        json.dumps(stats.get("tools_used", [])),
+        stats.get("context_chars", 0),
+        stats.get("estimated_tokens", 0),
+        stats.get("error_count", 0)
     ))
     conn.commit()
 

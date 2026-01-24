@@ -20,6 +20,8 @@ def parse_transcript(path: str, extract_content: bool = False) -> dict:
     tools = set()
     tool_count = 0
     message_count = 0
+    error_count = 0
+    context_chars = 0
     started_at = None
     ended_at = None
 
@@ -32,6 +34,7 @@ def parse_transcript(path: str, extract_content: bool = False) -> dict:
                 line = line.strip()
                 if not line:
                     continue
+                context_chars += len(line)
                 try:
                     entry = json.loads(line)
                 except json.JSONDecodeError:
@@ -62,6 +65,7 @@ def parse_transcript(path: str, extract_content: bool = False) -> dict:
 
                 elif entry_type == "tool_result" and entry.get("is_error"):
                     # Capture errors from simple format
+                    error_count += 1
                     if extract_content:
                         error_content = entry.get("content", "")
                         if error_content:
@@ -80,15 +84,17 @@ def parse_transcript(path: str, extract_content: bool = False) -> dict:
                         if extract_content:
                             transcript_entries.append({"type": "user", "content": content})
                     # Handle list content (may contain tool_result with errors)
-                    elif isinstance(content, list) and extract_content:
+                    elif isinstance(content, list):
                         for item in content:
                             if isinstance(item, dict) and item.get("type") == "tool_result" and item.get("is_error"):
-                                error_content = item.get("content", "")
-                                if error_content:
-                                    transcript_entries.append({
-                                        "type": "error",
-                                        "content": str(error_content)[:200]
-                                    })
+                                error_count += 1
+                                if extract_content:
+                                    error_content = item.get("content", "")
+                                    if error_content:
+                                        transcript_entries.append({
+                                            "type": "error",
+                                            "content": str(error_content)[:200]
+                                        })
 
                 elif entry_type == "assistant" and "message" in entry:
                     msg = entry.get("message", {})
@@ -112,6 +118,9 @@ def parse_transcript(path: str, extract_content: bool = False) -> dict:
         "tools_used": sorted(tools),
         "started_at": started_at,
         "ended_at": ended_at,
+        "error_count": error_count,
+        "context_chars": context_chars,
+        "estimated_tokens": context_chars // 4,  # rough approximation
     }
 
     if extract_content:

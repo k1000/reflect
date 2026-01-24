@@ -317,6 +317,25 @@ def cmd_stats(args):
                 reason = row[2] or "no reason"
                 print(f"  [{row[0]}] {row[1][:30]}... - {reason}")
 
+        # Session metrics
+        cursor = conn.execute("""
+            SELECT COUNT(*) as session_count,
+                   AVG(context_chars) as avg_context,
+                   AVG(estimated_tokens) as avg_tokens,
+                   AVG(error_count) as avg_errors,
+                   SUM(error_count) as total_errors
+            FROM sessions
+            WHERE context_chars > 0
+        """)
+        row = cursor.fetchone()
+        if row and row['session_count'] > 0:
+            print("\nSession Metrics:")
+            print(f"  Sessions tracked:    {row['session_count']}")
+            print(f"  Avg context (chars): {int(row['avg_context'] or 0):,}")
+            print(f"  Avg tokens (est):    {int(row['avg_tokens'] or 0):,}")
+            print(f"  Avg errors/session:  {row['avg_errors'] or 0:.1f}")
+            print(f"  Total errors:        {int(row['total_errors'] or 0)}")
+
     return 0
 
 
