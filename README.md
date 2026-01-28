@@ -6,15 +6,36 @@ Reflect helps you capture knowledge, automate repetitive tasks, and refine your 
 
 ## What It Does
 
+### Session End Analysis
+
 After each Claude Code session ends, Reflect:
 
 1. **Logs the session**: Parses the transcript to extract stats (tools used, message count, etc.)
-2. **Analyzes patterns**: Uses Claude to identify potential improvements
-3. **Proposes changes**: Categorizes improvements into:
+2. **Extracts patterns**: Identifies successful workflows for continuous learning
+3. **Analyzes patterns**: Uses Claude to identify potential improvements
+4. **Proposes changes**: Categorizes improvements into:
    - **Process**: Agentic behaviors (skills, commands, agent scripts)
    - **Automation**: Non-agentic user tooling (scripts, git hooks)
    - **Knowledge**: Documentation (READMEs)
-4. **Stores improvements**: Saves proposals to a local SQLite database for review
+5. **Stores improvements**: Saves proposals to a local SQLite database for review
+
+### Code Validation (PreToolUse Hooks)
+
+Before code changes are applied, Reflect validates:
+
+- **Debug statements**: Warns about `console.log`, `print()`, `debugger`
+- **Debug imports**: Catches `import pdb`, `breakpoint()`
+- **Hardcoded secrets**: Detects potential API keys and passwords
+
+### Memory Persistence
+
+Reflect maintains session context across sessions:
+
+- **Files worked on**: Tracks which files were modified
+- **Discovered patterns**: Stores successful workflow patterns
+- **Session summaries**: Preserves key context between sessions
+
+At session start, previous context is loaded to provide continuity.
 
 ## Installation
 
@@ -76,6 +97,18 @@ python3 ~/Development/reflect/scripts/reflection.py postpone <id>
 
 # View improvement statistics
 python3 ~/Development/reflect/scripts/reflection.py stats
+
+# View session memory/context for a project
+python3 ~/Development/reflect/scripts/reflection.py memory /path/to/project
+
+# Save context manually
+python3 ~/Development/reflect/scripts/reflection.py memory-save /path/to/project --files "file1.py,file2.py" --summary "Session summary"
+
+# Clear memory for a project
+python3 ~/Development/reflect/scripts/reflection.py memory /path/to/project --clear
+
+# Cleanup old memory entries (older than N days)
+python3 ~/Development/reflect/scripts/reflection.py memory /path/to/project --cleanup 30
 ```
 
 ## Philosophy & Architecture
@@ -184,13 +217,105 @@ Commands:
   reject <id>      Reject an improvement
   postpone <id>    Postpone an improvement
   stats            Show improvement statistics
+  memory <project> View or manage session memory
+  memory-save      Save context to memory manually
+```
+
+## Hooks
+
+Reflect provides several hooks that integrate with Claude Code:
+
+### PreToolUse Hook
+
+Validates code before Edit/Write operations:
+
+```json
+{
+  "PreToolUse": [
+    {
+      "matcher": "Edit",
+      "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-use.py",
+      "timeout": 5
+    },
+    {
+      "matcher": "Write",
+      "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-use.py",
+      "timeout": 5
+    }
+  ]
+}
+```
+
+### Notification Hook (Session Start)
+
+Loads previous session context when a new session begins:
+
+```json
+{
+  "Notification": [
+    {
+      "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks/session-start.py",
+      "timeout": 10
+    }
+  ]
+}
+```
+
+### SessionEnd Hook
+
+Triggers reflection analysis when session ends:
+
+```json
+{
+  "SessionEnd": [
+    {
+      "command": "bash ${CLAUDE_PLUGIN_ROOT}/hooks/session-end.sh",
+      "timeout": 30
+    }
+  ]
+}
+```
+
+## Continuous Learning
+
+Reflect automatically extracts patterns from successful sessions:
+
+### Pattern Types
+
+- **Workflow patterns**: Successful tool combinations (e.g., "Edit → Bash → Edit")
+- **Error resolution patterns**: How bugs were debugged and fixed
+
+### Success Indicators
+
+Patterns are extracted when transcripts contain:
+- "completed successfully"
+- "all tests pass"
+- "build succeeded"
+- "fixed the", "implemented", "resolved"
+
+### Memory Storage
+
+Patterns are stored in the `memory` table and surfaced at session start:
+
+```
+## Session Context
+
+**Last session:** 2024-01-28T10:30:00Z
+- 15 messages, 23 tool calls
+
+**Recent files:**
+- `src/components/App.tsx`
+- `src/utils/helpers.ts`
+
+**Discovered patterns:**
+- Successful session using: Edit, Bash, Read, Grep
 ```
 
 ## Data & Configuration
 
 All data is stored in `~/.claude/data/`:
 
-- `claude.db`: SQLite database containing projects, sessions, and improvements.
+- `claude.db`: SQLite database containing projects, sessions, improvements, and memory.
 - `reflection.log`: Log file.
 
 ## Transcript Format
