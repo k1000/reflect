@@ -1,6 +1,27 @@
 {
-  "description": "Reflection system hooks for session analysis",
+  "description": "Reflection system hooks for session analysis and code validation",
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit",
+        "type": "command",
+        "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-use.py",
+        "timeout": 5
+      },
+      {
+        "matcher": "Write",
+        "type": "command",
+        "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-use.py",
+        "timeout": 5
+      }
+    ],
+    "Notification": [
+      {
+        "type": "command",
+        "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks/session-start.py",
+        "timeout": 10
+      }
+    ],
     "SessionEnd": [
       {
         "type": "command",
