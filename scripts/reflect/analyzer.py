@@ -42,6 +42,7 @@ def _run_claude_prompt(
     timeout: int = 120,
     tools: list[str] = None,
     working_dir: str = None,
+    parse_yaml: bool = True,
 ) -> dict:
     """Execute a single Claude CLI call and parse JSON response.
 
@@ -78,6 +79,10 @@ def _run_claude_prompt(
             return {}
 
         output = result.stdout.strip()
+
+        # Skip YAML parsing if not needed (e.g., classifier returns prose)
+        if not parse_yaml:
+            return {"status": "complete", "summary": output[:500] if output else ""}
 
         # Extract YAML between --- markers
         yaml_match = re.search(r'^---\s*\n(.*?)\n---\s*$', output, re.DOTALL | re.MULTILINE)
@@ -152,11 +157,13 @@ def _analyze_session(session: dict) -> dict:
 
     project_path = session.get("project_path", "unknown")
     # Classifier uses Task tool to spawn specialists, and Write tool (via specialists)
+    # Classifier returns prose summary, not YAML - skip parsing
     return _run_claude_prompt(
         prompt,
         timeout=AGENT_TIMEOUT_CLASSIFY,
         tools=["Task", "Read", "Glob", "Grep", "Write"],
         working_dir=project_path if project_path != "unknown" else None,
+        parse_yaml=False,
     )
 
 
